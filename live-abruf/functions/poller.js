@@ -41,7 +41,7 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-11-28 sba-v9";
+const VERSION = "2026-11-28 sba-v10";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
@@ -390,9 +390,15 @@ function upsert(state, evMeta, entries) {
   }
   if (!ev.auto) return null; // Sicherheitsnetz: nie ein manuelles Event überschreiben
 
+  // Firebase speichert leere Listen nicht: Ein vom Saisonkalender-Abgleich
+  // angelegtes leeres Event kommt ohne frauen/maenner zurück (Snow Ruyi 28.11.).
+  // Struktur deshalb vor dem Schreiben ergänzen (Ergänzung Michael/Claude).
+  if (!Array.isArray(ev.runs)) ev.runs = Object.values(ev.runs || {}).filter(Boolean);
   for (const runId of ["q1", "q2"]) {
-    const run = ev.runs.find(r => r.id === runId);
+    let run = ev.runs.find(r => r && r.id === runId);
+    if (!run) { run = { id: runId, label: runId.toUpperCase() }; ev.runs.push(run); }
     for (const g of ["frauen", "maenner"]) {
+      run[g] = run[g] || {};
       for (const k of ["blau", "rot"]) {
         const zeiten = entries
           .filter(e => e.run === runId && e.gender === g && e.kurs === k)

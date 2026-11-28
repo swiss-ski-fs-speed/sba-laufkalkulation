@@ -140,9 +140,15 @@ function upsert(state, evMeta, entries) {
     events.push(ev);
   }
   if (!ev.auto) return null;
+  // Firebase speichert leere Listen nicht: Ein vom Saisonkalender-Abgleich
+  // angelegtes leeres Event kommt ohne frauen/maenner zurück (Snow Ruyi 28.11.).
+  // Struktur deshalb vor dem Schreiben ergänzen (Ergänzung Michael/Claude).
+  if (!Array.isArray(ev.runs)) ev.runs = Object.values(ev.runs || {}).filter(Boolean);
   for (const runId of ["q1", "q2"]) {
-    const run = ev.runs.find(r => r.id === runId);
+    let run = ev.runs.find(r => r && r.id === runId);
+    if (!run) { run = { id: runId, label: runId.toUpperCase() }; ev.runs.push(run); }
     for (const g of ["frauen", "maenner"]) {
+      run[g] = run[g] || {};
       for (const k of ["blau", "rot"]) {
         const zeiten = entries
           .filter(e => e.run === runId && e.gender === g && e.kurs === k)
