@@ -109,3 +109,14 @@ schreibt nie in die App, Ergebnis im Journal.
   den FIS-Event-Seiten) und `SEASONCODE`/`SEASON` anpassen; in der App
   `FIS_WC_2627` (index.html) nachführen und «Saisonkalender abgleichen».
 - Not-Aus: `DRY_RUN=1` + Trigger deploy (oder Functions deaktivieren).
+
+## Nachtrag 28.11.2026 (sba-v8, Ergänzung Michael/Claude)
+
+- **Snow Ruyi 28.11.:** keine Zeiten in der App. Ursachen: Quali-Liveseiten heissen
+  `lv-sbpq<codex>.htm` (nicht `lv-sb…`), und die FIS-Event-Seite hat jetzt einen
+  Live-Link zwischen Codex und Disziplin. Beides korrigiert.
+- **Lese-Tests (schreiben nichts):** `testlog?probe=6004` liest den Livefeed sofort
+  (probiert sbpq/sbp/sb/sbq), `testlog?pdfprobe=62746&datum=2026-11-28` den PDF-Weg.
+- **Team-Events** (`TEAMTAGE` in `lib/kalender.js`: Snow Ruyi 29.11., Bad Gastein 27.01.,
+  WM Montafon 10.03., Winterberg 21.03.) werden vorerst nur **mitgeschnitten**
+  (Journal, nie in die App). Nach dem Testlauf Snow Ruyi wird der Team-Modus eingebaut.

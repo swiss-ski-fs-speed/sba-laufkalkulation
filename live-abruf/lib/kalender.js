@@ -8,8 +8,9 @@
  * Rennen mit eigener Quali -> zwei Einträge.
  *
  * quali = FIS-Codex der Qualifikationsrennen (Rennart "Parallel ... Slalom
- * Qualification", QUA). Live-Seite: live.fis-ski.com/lv-sb<codex>.htm,
- * Datenfeed: <server>/sb<codex>/main.xml. Erhoben am 25.10.2026 aus den
+ * Qualification", QUA). Live-Seite: live.fis-ski.com/lv-sbpq<codex>.htm
+ * (Finals lv-sbp<codex>.htm, bestätigt Snow Ruyi 28.11.), Datenfeed vermutlich
+ * <server>/sbpq<codex>/main.xml. Erhoben am 25.10.2026 aus den
  * FIS-Event-Seiten (event-details.html?sectorcode=SB&eventid=...). Fehlt ein
  * Codex, sucht der Poller ihn am Renntag selbst auf der Event-Seite.
  */
@@ -33,6 +34,21 @@ const RENNTAGE = [
   { datum: "2027-03-20", ort: "Winterberg",        disziplin: "PSL", eventid: "62766", quali: { maenner: "6149", frauen: "6151" } },
 ];
 
+/**
+ * Team-Events (Parallel Team, gemischt) – Ergänzung Michael/Claude, 28.11.2026.
+ * Erhoben am 28.11. aus den FIS-Event-Seiten. Vorerst nur MITSCHNEIDEN:
+ * Der Poller liest die Team-Feeds und speichert sie im Journal (testlog),
+ * schreibt aber nichts in die App. Snow Ruyi 29.11. ist der Testlauf; danach
+ * wird der Team-Modus anhand des echten Formats für die App eingebaut.
+ * quali/final = FIS-Codex (Montafon: keine separate Quali publiziert).
+ */
+const TEAMTAGE = [
+  { datum: "2026-11-29", ort: "Snow Ruyi",   disziplin: "PGS", eventid: "62746", team: { quali: "6214", final: "6194" } },
+  { datum: "2027-01-27", ort: "Bad Gastein", disziplin: "PSL", eventid: "62764", team: { quali: "6098", final: "6099" } },
+  { datum: "2027-03-10", ort: "WM Montafon", disziplin: "PAR", eventid: "62999", team: { final: "6180" } },
+  { datum: "2027-03-21", ort: "Winterberg",  disziplin: "PSL", eventid: "62766", team: { quali: "6153", final: "6154" } },
+];
+
 const MONATE = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
 
 /** Quali-Codexe eines Tages von der FIS-Event-Seite lesen (Rückfall, wenn
@@ -43,7 +59,7 @@ async function findeQualiCodexe(eventid, datum, seasoncode, headers) {
   if (!res.ok) throw new Error("FIS-Event-Seite: HTTP " + res.status);
   const txt = (await res.text()).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
-  const re = /(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) Parallel (?:Giant )?Slalom Qualification[^]{0,200}?QUA ([WM])\b/g;
+  const re = /(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:\d{1,2}:\d{2} )?[^\d]{0,60}?(\d{4})\b[^\d]{0,60}?Parallel (?:Giant )?Slalom Qualification[^]{0,200}?QUA ([WM])\b/g;   // Zeit/Live-Link toleriert (Ergänzung Michael/Claude, 28.11.)
   const out = {};
   for (const m of txt.matchAll(re)) {
     const tag = datum.slice(0, 5) + MONATE[m[2]] + "-" + m[1].padStart(2, "0");
@@ -53,4 +69,4 @@ async function findeQualiCodexe(eventid, datum, seasoncode, headers) {
   return Object.keys(out).length ? out : null;
 }
 
-module.exports = { RENNTAGE, findeQualiCodexe };
+module.exports = { RENNTAGE, TEAMTAGE, findeQualiCodexe };

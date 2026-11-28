@@ -271,3 +271,5 @@ if (process.argv.includes("--selftest-pdf")) {
   pruef("Q2: MARCH 35.58 rot (Gegenkurs)", q2[0].zeit === 35.58 && q2[0].kurs === "rot");
   pruef("Q2: LEE 35.60 blau", q2[1].zeit === 35.6 && q2[1].kurs === "blau");
 }
+
+exports._lesePdfs = lesePdfs;   // für testlog ?pdfprobe (nur lesen, Ergänzung Michael/Claude)

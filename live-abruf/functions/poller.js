@@ -41,14 +41,14 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-11-15 sba-v7";
+const VERSION = "2026-11-28 sba-v8";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
 // Einträge mit test:true sind Generalproben: laufen ohne FORCE/LIVE_URL,
 // schreiben NIE in die App (immer Trockenlauf) und führen ein Journal, das
 // über /.netlify/functions/testlog lesbar ist.
-const { RENNTAGE, findeQualiCodexe } = require("../lib/kalender.js");
+const { RENNTAGE, TEAMTAGE, findeQualiCodexe } = require("../lib/kalender.js");
 const SEASONCODE = "2027";
 const KALENDER = [
   // Generalprobe 2: Weltcup-Slalom Levi (Ski Alpin) – prüft die aktuelle Version am
@@ -59,6 +59,13 @@ const KALENDER = [
   // { ort: "Generalprobe …", disziplin: "TEST", start: "JJJJ-MM-TT", end: "JJJJ-MM-TT", test: true,
   //   liveUrls: ["https://live.fis-ski.com/lv-al5001.htm"] },
   ...RENNTAGE.map(r => ({ ...r, start: r.datum, end: r.datum })),
+  // Team-Events: vorerst nur mitschneiden (test:true -> schreibt nie in die App).
+  // Die Adresse der Team-Seiten ist noch unbekannt -> mehrere Varianten lesen.
+  // (Ergänzung Michael/Claude, 28.11.2026)
+  ...TEAMTAGE.map(t => ({ ort: t.ort + " Team (mitschneiden)", disziplin: t.disziplin, start: t.datum, end: t.datum,
+    test: true, team: true, liveUrls: [
+      ...(t.team.quali ? ["sbpq", "sbp"].map(p => `https://live.fis-ski.com/lv-${p}${t.team.quali}.htm`) : []),
+      ...["sbp", "sbpq"].map(p => `https://live.fis-ski.com/lv-${p}${t.team.final}.htm`)] })),
 ];
 
 // Live-Übersicht: Standard Snowboard. Für die Generalprobe (Ski Alpin) per
@@ -107,7 +114,9 @@ async function liveQuellen(meta) {
   }
   if (quali) {
     // Frauen zuerst (Reihenfolge egal – geloggt werden alle)
-    return [quali.frauen, quali.maenner].filter(Boolean).map(c => `${LIVE_HOST}/lv-sb${c}.htm`);
+    // Snow Ruyi 28.11. (Ergänzung Michael/Claude): Quali-Liveseiten heissen
+    // lv-sbpq<codex>.htm (Finals lv-sbp<codex>.htm), nicht lv-sb<codex>.htm.
+    return [quali.frauen, quali.maenner].filter(Boolean).map(c => `${LIVE_HOST}/lv-sbpq${c}.htm`);
   }
   return findeLiveUrls();
 }
@@ -143,7 +152,7 @@ async function findeLiveUrls() {
 // Parallel-Quali) das Feld "Farbe" der Startliste (Index 4). Aus dem Code der
 // App abgeleitet, am echten Snowboard-Feed erst in Snow Ruyi bestätigt.
 function codexAusUrl(url) {
-  const m = String(url).match(/lv-([a-z]{2}\d{3,5})\.htm/i);
+  const m = String(url).match(/lv-([a-z]{2,6}\d{3,5})\.htm/i);   // al5001, sbpq6004 (Ergänzung Michael/Claude)
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -450,7 +459,7 @@ function journalFeed(j, feed, e) {
 // Handler
 // ---------------------------------------------------------------------------
 exports.VERSION = VERSION;
-exports._test = { phpUnserialize, decodeFeed };   // für Tests
+exports._test = { phpUnserialize, decodeFeed, ladeFeed, LIVE_HOST };   // für Tests
 // Kurs-Abgleich (Ergänzung Michael/Claude, 25.10.2026): Pro Quali-Rennen und
 // Lauf wird die Kursfarbe aus dem Live-Feed mit der offiziellen Startliste
 // verglichen (der PDF-Abruf legt sie als "startliste-<codex>" ab). Freigegeben
@@ -522,8 +531,9 @@ exports.handler = async (event) => {
     if (!evMeta && process.env.FORCE !== "1") {
       // Bis zur letzten Generalprobe: Herzschlag ins Journal, damit vorab
       // prüfbar ist, dass Zeitplan und Speicher laufen (testlog zeigt ihn).
-      const letzteProbe = KALENDER.filter(k => k.test).map(k => k.end).sort().pop();
-      if (letzteProbe && heute() <= letzteProbe) {
+      // nur in den 2 Tagen vor einem Testlauf (sonst bis März jede Minute)
+      const bald = new Date(Date.now() + 2 * 864e5).toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+      if (KALENDER.some(k => k.test && k.start > heute() && k.start <= bald)) {
         try {
           const blobs = require("@netlify/blobs");
           if (event && event.blobs) blobs.connectLambda(event);

@@ -27,7 +27,9 @@ function parseEventRennen(html) {
     const rid = chunk.match(/raceid=(\d+)/);
     if (!rid) continue;
     const t = strip("<x " + chunk);
-    const m = t.match(/\b(\d{4}) Parallel (?:Giant )?Slalom( Qualification)?/);
+    // Zwischen Codex und Disziplin kann ein Live-Link stehen ("6004 review"),
+    // Snow Ruyi 28.11. (Ergänzung Michael/Claude)
+    const m = t.match(/\b(\d{4})\b[^\d]{0,60}?Parallel (?:Giant )?Slalom( Qualification)?/);
     if (!m) continue;
     const g = (t.match(/\b(?:QUA|WC|WSC|EC) ([WM])\b/) || [])[1];
     out.push({ raceid: rid[1], codex: m[1], quali: !!m[2], gender: g === "W" ? "frauen" : g === "M" ? "maenner" : null });
