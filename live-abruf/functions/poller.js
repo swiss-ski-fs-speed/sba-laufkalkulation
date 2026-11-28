@@ -41,7 +41,7 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-11-28 sba-v8";
+const VERSION = "2026-11-28 sba-v9";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
@@ -251,9 +251,12 @@ function decodeFeed(d) {
   for (const r of Object.values(d.racers || {})) if (r) racers.set(r[0], r);
   const info = d.raceinfodetail || {};
   const gender = norm.gender(info.gender) || norm.gender((d.raceinfo || {})[4]);
-  const startlist = ((d.startlist || {})[0] || {})[0] || {};
-  const result = (d.result || {})[0] || {};
-  const racedef = (d.racedef || {})[0] || {};
+  // Phase: Alpin 0, Snowboard-Quali 9 (runno[0], Snow Ruyi 28.11.) – Ergänzung Michael/Claude
+  const sl = d.startlist || {};
+  const ph = (d.runno && d.runno[0] != null && sl[d.runno[0]] != null) ? d.runno[0] : (sl[0] != null ? 0 : Object.keys(sl)[0]);
+  const startlist = (sl[ph] || {})[0] || {};
+  const result = (d.result || {})[ph] || {};
+  const racedef = (d.racedef || {})[ph] || {};
   const lauf1 = new Map();   // racerId -> ms (für kumulierte Zeiten im 2. Lauf)
   const out = [];
   for (const lauf of Object.keys(startlist).map(Number).sort((a, b) => a - b)) {
@@ -273,7 +276,8 @@ function decodeFeed(d) {
       // Kumulierte Zeit -> Laufzeit. Markiert mit ":c" (Bariloche) ODER
       // unmarkiert, aber offensichtlich Gesamtzeit (Sölden 24.10.: 2. Lauf
       // 135650 = 2:15.65 bei 67270 im 1. Lauf). Regel: > 1.5 x Lauf 1.
-      const kumuliert = flag === "c" || (lauf > 0 && lauf1.has(s[0]) && ms > 1.5 * lauf1.get(s[0]));
+      // Snowboard markiert auch Lauf 1 mit ":c" -> im 1. Lauf nie kumuliert.
+      const kumuliert = lauf > 0 && (flag === "c" || lauf1.has(s[0]) && ms > 1.5 * lauf1.get(s[0]));
       if (kumuliert) {
         if (!lauf1.has(s[0])) continue;
         ms -= lauf1.get(s[0]);
@@ -647,6 +651,21 @@ if (process.argv.includes("--selftest-feed")) {
   const d2 = phpUnserialize(roh.replace(/^<lt>/, "").replace(/<\/lt>$/, "").replace(/s:8:"(\d+):c";/g, (m, z) => "i:" + z + ";"));
   const st2b = decodeFeed(d2).find(x => x.name === "STOESSEL" && x.run === "q2");
   pruef("Unmarkierte Gesamtzeit: STOESSEL Lauf 2 = 50.59", st2b && st2b.zeit === 50.59);
+
+  // Echter Snowboard-Feed: Snow Ruyi 28.11.2026, Frauen-Quali (sbpq6004).
+  // Sollwerte von der FIS-Live-Seite (Screenshots Michael, 28.11.).
+  const rs = fs.readFileSync(path.join(__dirname, "..", "test", "fixtures", "novius-sbpq6004-main.xml"), "utf8").trim();
+  const sb = decodeFeed(phpUnserialize(rs.replace(/^<lt>/, "").replace(/<\/lt>$/, "")));
+  const z = (n, r) => sb.find(x => x.name === n && x.run === r) || {};
+  const soll = [["DALMASSO","q1",45.69,"rot"],["FAVA","q1",45.76,"blau"],["MADEROVA","q1",45.99,"blau"],
+    ["RIEGLER","q1",46.06,"rot"],["BAETSCHI","q1",46.27,"rot"],["TRAVINICHEVA","q1",46.29,"blau"],
+    ["VON SIEBENTHAL","q1",47.16,"rot"],["MADEROVA","q2",45.29,"rot"],["TRAVINICHEVA","q2",45.65,"rot"],
+    ["BAETSCHI","q2",46.44,"blau"],["BAI","q2",46.58,"blau"],["DALMASSO","q2",46.80,"blau"],["FAVA","q2",47.02,"rot"]];
+  for (const [n, r, t, k] of soll) pruef(`Ruyi ${r} ${n} ${t} ${k}`, z(n, r).zeit === t && z(n, r).kurs === k);
+  pruef("Ruyi: alle mit Kurs, Geschlecht frauen", sb.length > 0 && sb.every(x => x.kurs && x.gender === "frauen"));
+  pruef("Ruyi: Q1 30 Zielzeiten (35 Start, 4 DNF, 1 DQ)", sb.filter(x => x.run === "q1").length === 30);
+  pruef("Ruyi: Q2 29 Zielzeiten (30 Start, 1 DQ)", sb.filter(x => x.run === "q2").length === 29);
+  pruef("Ruyi: Kurswechsel Q1->Q2 bei allen", sb.filter(x => x.run === "q2").every(x => { const a = z(x.name, "q1"); return a.kurs && a.kurs !== x.kurs; }));
 }
 
 // Lokaler Selbsttest der Zuordnungslogik: node functions/poller.js --selftest
