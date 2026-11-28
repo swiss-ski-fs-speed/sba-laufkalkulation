@@ -425,7 +425,7 @@ async function oeffneJournal(event) {
       status,
       log(msg) {
         status.log.push({ t: new Date().toISOString(), msg: String(msg).slice(0, 500) });
-        if (status.log.length > 300) status.log = status.log.slice(-300);
+        if (status.log.length > 1500) status.log = status.log.slice(-1500);   // ~1 Renntag (Ergänzung 28.11.)
       },
       async speichern(feeds) {
         status.version = VERSION;
@@ -434,6 +434,9 @@ async function oeffneJournal(event) {
           await store.set("feed-" + f.codex + "-letzter", f.text);
           const l = status.laeufe[f.codex];
           if (l && l.neuesMaximum) { await store.set("feed-" + f.codex + "-max", f.text); delete l.neuesMaximum; }
+          // Lernen (Ergänzung Michael/Claude, 28.11.): bei jeder Änderung der
+          // Anzahl Zeiten einen Schnappschuss -> Verlauf eines Rennens nachvollziehbar
+          if (l && l.neuerStand != null) { await store.set("feed-" + f.codex + "-n" + l.neuerStand, f.text); delete l.neuerStand; }
         }
         await store.setJSON("status", status);
       },
@@ -456,12 +459,19 @@ function journalFeed(j, feed, e) {
   l.rennen = d.raceinfodetail || d.raceinfo;
   l.felder = Object.keys(d);
   l.racedef = d.racedef;
-  const sl = ((d.startlist || {})[0] || {})[0] || {};
+  const slAll = d.startlist || {};
+  const ph = (d.runno && slAll[d.runno[0]] != null) ? d.runno[0] : (slAll[0] != null ? 0 : Object.keys(slAll)[0]);
+  const sl = (slAll[ph] || {})[0] || {};
+  l.phase = ph; l.runno = d.runno; l.message = d.message;
   l.startlisten = Object.fromEntries(Object.entries(sl).map(([k, v]) => [Number(k) + 1, Object.values(v || {}).length]));
   l.beispielStartliste = Object.values(sl[0] || {}).slice(0, 3);
   l.zeitenProLauf = { q1: e.filter(x => x.run === "q1").length, q2: e.filter(x => x.run === "q2").length };
   l.mitKurs = e.filter(x => x.kurs).length;
   l.letzterStand = `${e.length} Zielzeiten`;
+  // Latenz-Messung: wann jede Zeit zum ersten Mal bei uns ankam (Ergänzung 28.11.)
+  l.erstGesehen = l.erstGesehen || {};
+  for (const x of e) { const k = `${x.run}|${x.bib}|${x.name}|${x.kurs || "?"}|${x.zeit}`; if (!l.erstGesehen[k]) l.erstGesehen[k] = l.zuletzt; }
+  if (l.anzahl !== e.length) { l.anzahl = e.length; l.neuerStand = e.length; (l.verlauf = l.verlauf || []).push([l.zuletzt, e.length]); }
   if (e.length > l.maxZeiten) { l.maxZeiten = e.length; l.maxZeitpunkt = l.zuletzt; l.neuesMaximum = true; l.beispiele = e.slice(0, 8); }
 }
 
