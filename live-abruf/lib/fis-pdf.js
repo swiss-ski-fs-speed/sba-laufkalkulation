@@ -139,4 +139,75 @@ function parseResultate2Pdf(text, q1, bibKurs2) {
   return out;
 }
 
-module.exports = { parseEventRennen, parseAnhaenge, parseStartlistePdf, parseResultatePdf, parseResultate2Pdf, genderAus };
+// ---------------------------------------------------------------------------
+// Team-Events (Mixed Team Parallel) – Ergänzung Michael/Claude, 29.11.2026
+// Format (Snow Ruyi 29.11.): pro Team ein Mann und eine Frau, je ein Lauf,
+// einer auf Blau, einer auf Rot. FIS listet im Team immer zuerst den Mann.
+// ---------------------------------------------------------------------------
+
+/** Event-Seite -> raceid des Rennens mit diesem Codex (oder null). */
+function raceidZuCodex(html, codex) {
+  for (const chunk of html.split('class="table-row').slice(1)) {
+    const rid = chunk.match(/raceid=(\d+)/);
+    if (rid && new RegExp("\\b" + codex + "\\b").test(strip("<x " + chunk))) return rid[1];
+  }
+  return null;
+}
+
+/** Resultat-Seite -> URL des PDFs "Results - Qualification" (ohne Run-Nummer). */
+function teamResultatPdf(html) {
+  for (const chunk of html.split('data-link="').slice(1)) {
+    const url = chunk.slice(0, chunk.indexOf('"'));
+    if (!/competition-attachment\/.+\.pdf/.test(url)) continue;
+    const label = strip(chunk.slice(chunk.indexOf(">") + 1)).replace(/\s*download.*$/i, "").trim();
+    if (/^Results/i.test(label) && /Qualification/i.test(label) && !/Run \d/i.test(label)) return url.replace(/&amp;/g, "&");
+  }
+  return null;
+}
+
+/** Nachname wie in der App: Grossbuchstaben-Teil des Namens ("von SIEBENTHAL Xenia" -> "VON SIEBENTHAL"). */
+function nachname(voll) {
+  const t = String(voll).trim().split(/\s+/);
+  let last = -1;
+  t.forEach((w, i) => { if (/[A-ZÄÖÜ]{2,}/.test(w) && w === w.toUpperCase()) last = i; });
+  return (last >= 0 ? t.slice(0, last + 1) : t.slice(0, 1)).join(" ").toUpperCase();
+}
+
+/** Resultat-PDF Team-Quali (Text) -> [{ rang, bib, team, mitglieder: [{ fis, name, zeit|null, gender }] }] */
+function parseTeamResultate(text) {
+  const teams = [];
+  let akt = null;
+  for (const raw of text.split("\n")) {
+    const z = raw.trim();
+    const t = z.match(/^(\d{1,2}) (\d{1,3}) ([A-Z]{3}) - (.+?)(?: (\d{1,2}:\d{2}\.\d{2}))?(?: \d{1,2}\.\d{2})?$/);
+    if (t) { akt = { rang: +t[1], bib: +t[2], nation: t[3], team: t[4].trim(), mitglieder: [] }; teams.push(akt); continue; }
+    const m = z.match(/^(\d{7}) (.+?) ((?:19|20)\d{2})(?: (\d{1,2}:\d{2}\.\d{2}|\d{1,3}\.\d{2}|DNF|DNS|DSQ|DQ))?(?:\s|$)/);
+    if (m && akt && akt.mitglieder.length < 2) {
+      const zt = m[4] && /\d/.test(m[4]) ? (m[4].includes(":") ? +m[4].split(":")[0] * 60 + parseFloat(m[4].split(":")[1]) : parseFloat(m[4])) : null;
+      akt.mitglieder.push({ fis: m[1], name: nachname(m[2]), zeit: zt != null ? Math.round(zt * 100) / 100 : null,
+                            gender: akt.mitglieder.length === 0 ? "maenner" : "frauen" });
+    }
+  }
+  return teams.filter(t => t.mitglieder.length === 2);
+}
+
+/**
+ * Team-Resultate + Live-Feed -> App-Einträge. Der Kurs steht nur im Live-Feed
+ * (pro Team und Lauf, ohne Namen), die Namen nur im PDF: Zuordnung über
+ * Startnummer und identische Zeit (±0.005 s). Ohne Treffer kein Eintrag.
+ */
+function teamEintraege(teams, live) {
+  const proBib = new Map();
+  for (const e of live || []) if (e.kurs) (proBib.get(+e.bib) || proBib.set(+e.bib, []).get(+e.bib)).push(e);
+  const out = [], offen = [];
+  for (const t of teams) for (const m of t.mitglieder) {
+    if (m.zeit == null) continue;
+    const treffer = (proBib.get(t.bib) || []).filter(e => Math.abs(e.zeit - m.zeit) < 0.006);
+    if (treffer.length === 1) out.push({ name: m.name, zeit: m.zeit, gender: m.gender, run: "q1", kurs: treffer[0].kurs, team: t.team });
+    else offen.push(`${t.team} ${m.name} ${m.zeit}`);
+  }
+  return { entries: out, offen };
+}
+
+module.exports = { parseEventRennen, parseAnhaenge, parseStartlistePdf, parseResultatePdf, parseResultate2Pdf, genderAus,
+                   raceidZuCodex, teamResultatPdf, parseTeamResultate, teamEintraege, nachname };

@@ -11,6 +11,7 @@
  *   /.netlify/functions/testlog?probe=6004      -> FIS-Livefeed jetzt lesen (nur lesen,
  *        probiert sbpq/sbp/sb/sbq + Codex; Ergänzung Michael/Claude, 28.11.)
  *   /.netlify/functions/testlog?pdfprobe=62746&datum=2026-11-28 -> PDF-Weg jetzt lesen (nur lesen)
+ *   /.netlify/functions/testlog?team=2026-11-29 -> Team-Quali (Stand und Nachtrag)
  */
 const { getStore, connectLambda } = require("@netlify/blobs");
 const { VERSION } = require("./poller.js");
@@ -53,6 +54,11 @@ exports.handler = async (event) => {
         String(q.datum || "").replace(/[^0-9-]/g, ""));
       return json(200, { version: VERSION, protokoll: r.protokoll, zeiten: r.entries.length,
         mitKurs: r.entries.filter(x => x.kurs).length, beispiele: r.entries.slice(0, 8) });
+    }
+    if (q.team) {   // ?team=2026-11-29 -> Team-Quali: letzter Lauf und Nachtrag
+      const d = String(q.team).replace(/[^0-9-]/g, "");
+      return json(200, { version: VERSION, lauf: await store.get("teamLauf-" + d, { type: "json" }),
+        nachtrag: await store.get("teamNachtrag-" + d, { type: "json" }) });
     }
     if (q.pdf) {   // ?pdf=2026-11-28 -> PDF-Beobachtung eines Renntags
       const v = await store.get("pdfLauf-" + String(q.pdf).replace(/[^0-9-]/g, ""), { type: "json" });

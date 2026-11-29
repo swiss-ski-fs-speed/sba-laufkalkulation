@@ -120,3 +120,13 @@ schreibt nie in die App, Ergebnis im Journal.
 - **Team-Events** (`TEAMTAGE` in `lib/kalender.js`: Snow Ruyi 29.11., Bad Gastein 27.01.,
   WM Montafon 10.03., Winterberg 21.03.) werden vorerst nur **mitgeschnitten**
   (Journal, nie in die App). Nach dem Testlauf Snow Ruyi wird der Team-Modus eingebaut.
+
+## Nachtrag 29.11.2026 (sba-v11, Ergänzung Michael/Claude)
+
+- **Zweimal pro Minute:** Läuft ein Rennen (erste Zeiten da, nicht "completed"),
+  liest der Live-Abruf nach 20 s ein zweites Mal. Abschaltbar mit `ZWEITER_DURCHGANG=0`.
+  Grundlage: Team-Quali Snow Ruyi, neue Zeiten alle ~1.5 min, Wartezeit bisher 0–60 s.
+- **Team-Modus:** Team-Quali als eigenes App-Event "<Ort> Team" (siehe `TEAMTAGE`).
+  Geschlecht aus dem Resultat-PDF (Mann zuerst), Kurs aus dem Live-Feed (gleiche Zeit).
+  Geschrieben wird erst, wenn ≥ 80 % zugeordnet und alle vier Gruppen gefüllt sind.
+  Kontrolle: `testlog?team=2026-11-29`. Snow Ruyi 29.11. wird einmal nachgetragen.

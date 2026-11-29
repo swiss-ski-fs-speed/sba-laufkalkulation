@@ -18,7 +18,7 @@
  * in die App und legt das Ergebnis im Journal ab (testlog -> "pdfTest").
  */
 
-const { RENNTAGE } = require("../lib/kalender.js");
+const { RENNTAGE, TEAMTAGE } = require("../lib/kalender.js");
 const fp = require("../lib/fis-pdf.js");
 
 const FB = {
@@ -36,7 +36,11 @@ const KALENDER = [
   // { ort: "PDF-Test", disziplin: "TEST", start: "JJJJ-MM-TT", end: "JJJJ-MM-TT", test: true,
   //   pdfTest: { eventid: "57890", season: "2026", datum: "2025-12-13" } },
   ...RENNTAGE.map(r => ({ ...r, start: r.datum, end: r.datum })),
+  // Team-Quali (Ergänzung Michael/Claude, 29.11.): eigenes App-Event "<Ort> Team"
+  ...TEAMTAGE.filter(t => t.team.quali).map(t => ({ ...t, start: t.datum, end: t.datum, teamTag: true })),
 ];
+// Team-Qualis, die nachträglich einmal in die App geholt werden (Testlauf).
+const TEAM_NACHTRAG = ["2026-11-29"];
 
 function heute() { return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" }); }
 function aktuellesEvent() { const h = heute(); return KALENDER.find(e => h >= e.start && h <= e.end) || null; }
@@ -112,6 +116,82 @@ async function lesePdfs(eventid, season, datum) {
   return { entries, protokoll, startlisten };
 }
 
+// ---------------------------------------------------------------------------
+// Team-Quali (Ergänzung Michael/Claude, 29.11.2026)
+// PDF "Results - Qualification" liefert Namen + Zeiten (Mann zuerst), der vom
+// Live-Abruf gespeicherte Feed liefert den Kurs pro Team und Lauf.
+// ---------------------------------------------------------------------------
+async function leseTeam(meta, blobs) {
+  const protokoll = [];
+  const codex = meta.team.quali;
+  const html = await holeText(`https://www.fis-ski.com/DB/general/event-details.html?sectorcode=SB&eventid=${meta.eventid}&seasoncode=${SEASON}`);
+  const raceid = fp.raceidZuCodex(html, codex);
+  if (!raceid) return { entries: [], protokoll: [`Team ${codex}: Rennen auf der Event-Seite nicht gefunden`] };
+  const seite = await holeText(`https://www.fis-ski.com/DB/general/results.html?sectorcode=SB&raceid=${raceid}`);
+  const url = fp.teamResultatPdf(seite);
+  if (!url) return { entries: [], protokoll: [`Team ${codex}: noch kein Resultat-PDF`] };
+  const teams = fp.parseTeamResultate(await holePdfText(url));
+  protokoll.push(`Team ${codex}: ${teams.length} Teams im PDF`);
+  // Kurs aus dem Live-Feed (vom Live-Abruf im Journal abgelegt)
+  let live = [];
+  try {
+    const t = await blobs.getStore("testlauf").get(`feed-sbpq${codex}-max`);
+    if (t) {
+      const P = require("./poller.js")._test;
+      const roh = Buffer.from(t, "latin1");
+      const a = roh.indexOf("<lt>") + 4, b = roh.lastIndexOf("</lt>");
+      live = P.decodeFeed(P.phpUnserialize(roh.subarray(a, b > a ? b : roh.length)));
+    }
+  } catch (e) { protokoll.push("Live-Feed nicht lesbar: " + e.message); }
+  protokoll.push(`Live-Feed: ${live.length} Zeiten mit Kurs ${live.filter(e => e.kurs).length}`);
+  const { entries, offen } = fp.teamEintraege(teams, live);
+  protokoll.push(`Zugeordnet: ${entries.length}` + (offen.length ? `, offen ${offen.length}: ${offen.slice(0, 5).join("; ")}` : ""));
+  return { entries, protokoll, teams: teams.length };
+}
+
+function upsertTeam(state, meta, entries) {
+  const events = Array.isArray(state.events) ? state.events.filter(Boolean) : Object.values(state.events || {});
+  const id = "auto-" + meta.start;
+  let ev = events.find(e => e && e.id === id);
+  if (!ev) {
+    ev = { id, ort: meta.ort + " Team", disziplin: meta.disziplin, datum: meta.start, auto: true,
+           runs: [{ id: "q1", label: "Team-Quali", frauen: { blau: [], rot: [] }, maenner: { blau: [], rot: [] } }] };
+    events.push(ev);
+  }
+  if (!ev.auto) return null;
+  if (!Array.isArray(ev.runs)) ev.runs = Object.values(ev.runs || {}).filter(Boolean);
+  let run = ev.runs.find(r => r && r.id === "q1");
+  if (!run) { run = { id: "q1", label: "Team-Quali" }; ev.runs.push(run); }
+  for (const g of ["frauen", "maenner"]) {
+    run[g] = run[g] || {};
+    for (const k of ["blau", "rot"]) {
+      const z = entries.filter(e => e.gender === g && e.kurs === k).sort((a, b) => a.zeit - b.zeit).slice(0, 8)
+        .map(e => ({ name: e.name, zeit: e.zeit }));
+      if (z.length) run[g][k] = z;
+    }
+  }
+  return { v: 1, events, updatedAt: new Date().toISOString() };
+}
+
+/** Plausibilität vor dem Schreiben: fast alle zugeordnet, alle vier Gruppen gefüllt. */
+function teamPlausibel(r) {
+  const vier = ["frauen", "maenner"].every(g => ["blau", "rot"].every(k => r.entries.some(e => e.gender === g && e.kurs === k)));
+  return r.teams > 0 && vier && r.entries.length >= 0.8 * 2 * r.teams;
+}
+
+async function teamSchreiben(meta, r) {
+  if (process.env.DRY_RUN === "1") return "DRY_RUN – nichts geschrieben.";
+  if (!FB.password) return "CC_PASSWORD fehlt – nichts geschrieben.";
+  const token = await fbLogin();
+  const state = await fbGetState(token);
+  const vorher = JSON.stringify(autoEvent(state, meta));
+  const neu = upsertTeam(state, meta, r.entries);
+  if (!neu) return "Event ist manuell verwaltet – nicht angefasst.";
+  if (JSON.stringify(autoEvent(neu, meta)) === vorher) return "Team: keine Änderung.";
+  await fbPutState(token, neu);
+  return `Firebase aktualisiert (Team ${meta.ort}: ${r.entries.length} Zeiten).`;
+}
+
 async function fbLogin() {
   const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + FB.apiKey,
     { method: "POST", headers: { "Content-Type": "application/json" },
@@ -179,6 +259,24 @@ exports.handler = async (event) => {
   const ok = (msg) => { console.log(msg); return { statusCode: 200, body: msg }; };
   try {
     const evMeta = aktuellesEvent();
+    // Einmaliger Nachtrag vergangener Team-Qualis (z. B. Snow Ruyi 29.11. als Testlauf)
+    if (!evMeta) {
+      for (const d of TEAM_NACHTRAG) {
+        const tm = KALENDER.find(k => k.teamTag && k.start === d);
+        if (!tm || d >= heute()) continue;
+        const blobs = require("@netlify/blobs");
+        if (event && event.blobs) blobs.connectLambda(event);
+        const st = blobs.getStore("testlauf");
+        const alt = await st.get("teamNachtrag-" + d, { type: "json" });
+        if (alt && (alt.erledigt || alt.versuche >= 6)) continue;   // erledigt oder aufgegeben
+        const r = await leseTeam(tm, blobs);
+        const msg = teamPlausibel(r) ? await teamSchreiben(tm, r) : "nicht plausibel – nichts geschrieben";
+        const erledigt = /Firebase|keine Änderung/.test(msg);
+        await st.setJSON("teamNachtrag-" + d, { zeit: new Date().toISOString(), erledigt, versuche: ((alt && alt.versuche) || 0) + 1,
+          msg, protokoll: r.protokoll, beispiele: r.entries.slice(0, 8) });
+        return ok("Team-Nachtrag " + d + ": " + msg + " | " + r.protokoll.join(" | "));
+      }
+    }
     if (!evMeta && process.env.FORCE !== "1") return ok("Kein Renntag – nichts zu tun.");
     const meta = evMeta || { ort: "TEST", disziplin: "PGS", start: heute(), end: heute() };
 
@@ -213,6 +311,14 @@ exports.handler = async (event) => {
       return ok("PDF-Test: " + JSON.stringify(res).slice(0, 400));
     }
 
+    if (meta.teamTag) {
+      const blobs = require("@netlify/blobs");
+      if (event && event.blobs) blobs.connectLambda(event);
+      const r = await leseTeam(meta, blobs);
+      await blobs.getStore("testlauf").setJSON("teamLauf-" + meta.start, { zeit: new Date().toISOString(), ...r, entries: undefined, beispiele: r.entries.slice(0, 8) });
+      if (!teamPlausibel(r)) return ok("Team: noch nicht vollständig – " + r.protokoll.join(" | "));
+      return ok(await teamSchreiben(meta, r));
+    }
     if (!meta.eventid) return ok("Keine FIS-Event-ID im Kalender.");
     const { entries, protokoll, startlisten } = await lesePdfs(meta.eventid, SEASON, meta.start);
     protokoll.forEach(z => console.log(z));
@@ -278,4 +384,5 @@ if (process.argv.includes("--selftest-pdf")) {
   pruef("Q2: LEE 35.60 blau", q2[1].zeit === 35.6 && q2[1].kurs === "blau");
 }
 
-exports._lesePdfs = lesePdfs;   // für testlog ?pdfprobe (nur lesen, Ergänzung Michael/Claude)
+exports._lesePdfs = lesePdfs;
+exports._leseTeam = leseTeam; exports._teamPlausibel = teamPlausibel; exports._upsertTeam = upsertTeam;   // für testlog ?pdfprobe (nur lesen, Ergänzung Michael/Claude)

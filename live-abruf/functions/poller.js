@@ -41,7 +41,7 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-11-28 sba-v10";
+const VERSION = "2026-11-29 sba-v11";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
@@ -538,7 +538,25 @@ function anzahlZeiten(ev) {
   return n;
 }
 
+// Zweimal pro Minute an Renntagen (Ergänzung Michael/Claude, 29.11.2026):
+// Netlify startet höchstens jede Minute. Läuft gerade ein Rennen (Feed mit
+// Zeiten, Meldung nicht "completed"), wird nach 20 s ein zweites Mal gelesen.
+// Gemessen in Snow Ruyi: neue Zeiten alle ~1.5 min, Wartezeit bisher 0–60 s.
+// Scheduled Functions dürfen max. 30 s laufen -> 2. Durchgang nur, wenn der
+// erste schnell war. Ausserhalb laufender Rennen kein 2. Durchgang (Kosten).
+let rennenLaeuft = false;
 exports.handler = async (event) => {
+  const t0 = Date.now();
+  rennenLaeuft = false;
+  const r1 = await durchlauf(event);
+  if (!rennenLaeuft || process.env.ZWEITER_DURCHGANG === "0") return r1;
+  const warte = 20000 - (Date.now() - t0);
+  if (warte < 12000) return r1;   // erster Durchgang zu langsam -> kein Risiko
+  await new Promise(r => setTimeout(r, warte));
+  return durchlauf(event);
+};
+
+async function durchlauf(event) {
   let journal = null;
   const feeds = [];
   const ok = async (msg, code) => {
@@ -589,6 +607,8 @@ exports.handler = async (event) => {
       let e = [];
       try { e = decodeFeed(feed.data); e.forEach(x => { x.codex = String(feed.codex || "").replace(/^[a-z]+/i, ""); }); }
       catch (err) { console.log("Decoder-Fehler:", err.message); if (journal) journal.log(`Decoder-Fehler ${feed.codex}: ${err.message}`); }
+      // Rennen läuft: erste Zeiten da, aber noch nicht abgeschlossen
+      if (!meta.test && e.length && !/completed|official/i.test(String(feed.data.message || ""))) rennenLaeuft = true;
       console.log(`  Dekodiert: ${e.length} Zielzeiten, davon ${e.filter(x => x.kurs).length} mit Kurs.`, JSON.stringify(e.slice(0, 6)));
       journalFeed(journal, feed, e); feeds.push(feed);
       zusammenfassung.push(`${feed.codex}: ${e.length} Zeiten`);

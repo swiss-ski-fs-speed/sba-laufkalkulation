@@ -36,10 +36,13 @@ const RENNTAGE = [
 
 /**
  * Team-Events (Parallel Team, gemischt) – Ergänzung Michael/Claude, 28.11.2026.
- * Erhoben am 28.11. aus den FIS-Event-Seiten. Vorerst nur MITSCHNEIDEN:
- * Der Poller liest die Team-Feeds und speichert sie im Journal (testlog),
- * schreibt aber nichts in die App. Snow Ruyi 29.11. ist der Testlauf; danach
- * wird der Team-Modus anhand des echten Formats für die App eingebaut.
+ * Erhoben am 28.11. aus den FIS-Event-Seiten. Team-Modus ab 29.11.:
+ * - Live-Abruf liest den Team-Feed (lv-sbpq<quali>) und legt ihn im Journal ab.
+ *   Der Feed kennt nur Teams, kein Geschlecht -> schreibt selbst nichts.
+ * - PDF-Abruf liest "Results - Qualification" (Namen, Zeiten, Mann zuerst),
+ *   ordnet den Kurs über Startnummer + gleiche Zeit aus dem Feed zu und
+ *   schreibt ein eigenes App-Event "<Ort> Team" (Lauf "Team-Quali").
+ * Montafon: keine separate Team-Quali publiziert -> nur Mitschnitt.
  * quali/final = FIS-Codex (Montafon: keine separate Quali publiziert).
  */
 const TEAMTAGE = [
