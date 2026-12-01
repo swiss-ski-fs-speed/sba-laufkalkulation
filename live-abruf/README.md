@@ -130,3 +130,10 @@ schreibt nie in die App, Ergebnis im Journal.
   Geschlecht aus dem Resultat-PDF (Mann zuerst), Kurs aus dem Live-Feed (gleiche Zeit).
   Geschrieben wird erst, wenn ≥ 80 % zugeordnet und alle vier Gruppen gefüllt sind.
   Kontrolle: `testlog?team=2026-11-29`. Snow Ruyi 29.11. wird einmal nachgetragen.
+- **Team-Quali live (01.12., sba-v13):** Die Team-Startliste (Vorabend) zeigt mit der
+  Position der leeren Zeit-Linie, wer auf Blau und wer auf Rot fährt (Grafik, kein Text;
+  gelesen aus den PDF-Zeichenbefehlen). Damit schreibt der Live-Abruf jede Team-Zeit sofort
+  mit Name, Geschlecht und Kurs. Nur wenn jedes Team genau 1x Blau und 1x Rot hat
+  (`kurseOk`), sonst wartet er auf das Resultat-PDF. Nach dem Resultat-PDF schreibt nur
+  noch der PDF-Abruf (`teamFinal-<datum>`). Test: `node functions/pdf-poller.js --selftest-team`
+  (echtes PDF Snow Ruyi in `test/fixtures/team-startliste-ruyi.pdf`).

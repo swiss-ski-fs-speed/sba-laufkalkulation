@@ -41,7 +41,7 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-11-29 sba-v11";
+const VERSION = "2026-12-01 sba-v13";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
@@ -62,10 +62,12 @@ const KALENDER = [
   // Team-Events: vorerst nur mitschneiden (test:true -> schreibt nie in die App).
   // Die Adresse der Team-Seiten ist noch unbekannt -> mehrere Varianten lesen.
   // (Ergänzung Michael/Claude, 28.11.2026)
-  ...TEAMTAGE.map(t => ({ ort: t.ort + " Team (mitschneiden)", disziplin: t.disziplin, start: t.datum, end: t.datum,
-    test: true, team: true, liveUrls: [
-      ...(t.team.quali ? ["sbpq", "sbp"].map(p => `https://live.fis-ski.com/lv-${p}${t.team.quali}.htm`) : []),
-      ...["sbp", "sbpq"].map(p => `https://live.fis-ski.com/lv-${p}${t.team.final}.htm`)] })),
+  // Team-Quali live (01.12.): Adresse bestätigt in Snow Ruyi (lv-sbpq<quali>).
+  // Ohne Team-Quali (Montafon) weiterhin nur mitschneiden.
+  ...TEAMTAGE.map(t => t.team.quali
+    ? { ...t, start: t.datum, end: t.datum, teamTag: true, liveUrls: [`https://live.fis-ski.com/lv-sbpq${t.team.quali}.htm`] }
+    : { ort: t.ort + " Team (mitschneiden)", disziplin: t.disziplin, start: t.datum, end: t.datum, test: true, team: true,
+        liveUrls: ["sbp", "sbpq"].map(p => `https://live.fis-ski.com/lv-${p}${t.team.final}.htm`) }),
 ];
 
 // Live-Übersicht: Standard Snowboard. Für die Generalprobe (Ski Alpin) per
@@ -538,6 +540,34 @@ function anzahlZeiten(ev) {
   return n;
 }
 
+// Team-Quali live (Ergänzung Michael/Claude, 01.12.2026): Die Team-Startliste
+// (Vorabend) sagt, wer auf Blau und wer auf Rot fährt -> jede Team-Zeit live
+// sofort mit Name, Geschlecht und Kurs. Das Resultat-PDF prüft danach und setzt
+// "teamFinal-<datum>"; ab dann schreibt nur noch der PDF-Abruf.
+async function teamLive(event, meta, alle) {
+  const blobs = require("@netlify/blobs");
+  if (event && event.blobs) blobs.connectLambda(event);
+  const st = blobs.getStore("testlauf");
+  if (await st.get("teamFinal-" + meta.start)) return "Team: offizielle Zuordnung aus PDF steht – live nichts mehr.";
+  const sl = await st.get("teamStartliste-" + meta.team.quali, { type: "json" });
+  if (!sl || !sl.teams || !sl.teams.length) return "Team: Startliste (PDF) noch nicht abgelegt – warte.";
+  if (!sl.kurseOk) return "Team: Kurse in der Startliste nicht eindeutig lesbar – warte auf Resultat-PDF.";
+  const fp = require("../lib/fis-pdf.js");
+  const { entries, offen } = fp.teamLiveZuordnung(sl.teams, alle);
+  const info = `Team live: ${entries.length} Zeiten zugeordnet` + (offen.length ? `, offen: ${offen.join("; ")}` : "");
+  if (!entries.length) return info;
+  if (process.env.DRY_RUN === "1") return info + " – DRY_RUN.";
+  if (!FB.password) return info + " – CC_PASSWORD fehlt.";
+  const token = await fbLogin();
+  const state = await fbGetState(token);
+  const vorher = JSON.stringify(autoEvent(state, meta));
+  const neu = require("./pdf-poller.js")._upsertTeam(state, meta, entries);
+  if (!neu) return info + " – Event manuell verwaltet.";
+  if (JSON.stringify(autoEvent(neu, meta)) === vorher) return info + " – keine Änderung.";
+  await fbPutState(token, neu);
+  return info + " – Firebase aktualisiert.";
+}
+
 // Zweimal pro Minute an Renntagen (Ergänzung Michael/Claude, 29.11.2026):
 // Netlify startet höchstens jede Minute. Läuft gerade ein Rennen (Feed mit
 // Zeiten, Meldung nicht "completed"), wird nach 20 s ein zweites Mal gelesen.
@@ -584,7 +614,7 @@ async function durchlauf(event) {
     console.log("Renntag:", meta.ort, meta.disziplin, "| Version", VERSION);
     journal = await oeffneJournal(event);   // an jedem Renntag: Journal für Auswertung (Latenz etc.)
 
-    const liveUrls = meta.test && !process.env.LIVE_URL ? meta.liveUrls : await liveQuellen(meta);
+    const liveUrls = (meta.test || meta.teamTag) && !process.env.LIVE_URL ? meta.liveUrls : await liveQuellen(meta);
     if (!liveUrls.length) return ok("Keine Live-Quelle gefunden (noch kein Rennen live?).");
     console.log("Live-Quellen:", liveUrls);
 
@@ -633,6 +663,7 @@ async function durchlauf(event) {
       }
     }
     if (!alle) return ok("Noch keine Zielzeiten.");
+    if (meta.teamTag) return ok(await teamLive(event, meta, alle));
     let entries = alle.filter(e => e.kurs && e.gender && e.run);
     // Kurs-Abgleich mit der offiziellen Startliste (vom PDF-Abruf abgelegt):
     // Geschrieben wird nur, was nachweislich zur Startliste passt.

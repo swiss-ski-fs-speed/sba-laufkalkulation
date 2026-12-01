@@ -81,6 +81,54 @@ async function holePdfText(url) {
   return (await pdfParse(buf, { pagerender })).text;
 }
 
+/**
+ * Team-Startliste lesen: Text (Zeilen wie oben) UND waagrechte Linien, denn die
+ * Kurszuteilung steckt in der Position der leeren Zeit-Linie (Ergänzung 01.12.).
+ * Liefert { text, seiten: [{ texte: [{str,x,y}], linien: [{x0,x1,y}] }] }.
+ */
+async function leseTeamStartlistePdf(buf) {
+  const PDFJS = require("pdf-parse/lib/pdf.js/v1.10.100/build/pdf.js");
+  PDFJS.disableWorker = true;
+  if (global.PDFJS) global.PDFJS.disableFontFace = true;   // keine Schriften laden (kein DOM)
+  const doc = await PDFJS.getDocument(new Uint8Array(buf));
+  const O = PDFJS.OPS, seiten = [], zeilenText = [];
+  const mul = (m, n) => [m[0]*n[0]+m[2]*n[1], m[1]*n[0]+m[3]*n[1], m[0]*n[2]+m[2]*n[3], m[1]*n[2]+m[3]*n[3], m[0]*n[4]+m[2]*n[5]+m[4], m[1]*n[4]+m[3]*n[5]+m[5]];
+  const ap = (m, x, y) => [m[0]*x+m[2]*y+m[4], m[1]*x+m[3]*y+m[5]];
+  for (let s = 1; s <= doc.numPages; s++) {
+    const page = await doc.getPage(s);
+    const tc = await page.getTextContent();
+    const texte = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width || 0 }));
+    const ol = await page.getOperatorList();
+    const linien = []; let ctm = [1, 0, 0, 1, 0, 0]; const stack = [];
+    for (let i = 0; i < ol.fnArray.length; i++) {
+      const f = ol.fnArray[i], a = ol.argsArray[i];
+      if (f === O.save) stack.push(ctm.slice());
+      else if (f === O.restore) ctm = stack.pop() || ctm;
+      else if (f === O.transform) ctm = mul(ctm, a);
+      else if (f === O.constructPath) {
+        const [ops, c] = a; let k = 0, cur = null;
+        for (const op of ops) {
+          if (op === O.moveTo) { cur = ap(ctm, c[k], c[k + 1]); k += 2; }
+          else if (op === O.lineTo) { const p = ap(ctm, c[k], c[k + 1]); k += 2;
+            if (cur && Math.abs(p[1] - cur[1]) < 0.5) linien.push({ x0: Math.min(p[0], cur[0]), x1: Math.max(p[0], cur[0]), y: p[1] }); cur = p; }
+          else if (op === O.rectangle) k += 4; else if (op === O.curveTo) k += 6; else if (op === O.curveTo2 || op === O.curveTo3) k += 4;
+        }
+      }
+    }
+    seiten.push({ texte, linien });
+    // Zeilen bilden wie die pagerender-Funktion (y-Toleranz 3 pt)
+    const zeilen = [];
+    for (const t of texte) { let z = zeilen.find(r => Math.abs(r.y - t.y) < 3); if (!z) zeilen.push(z = { y: t.y, teile: [] }); z.teile.push(t); }
+    zeilen.sort((a, b) => b.y - a.y).forEach(z => {
+      z.teile.sort((a, b) => a.x - b.x);
+      let t = "", ende = null;
+      for (const i of z.teile) { t += (ende === null ? "" : (i.x - ende > 1.5 ? " " : "")) + i.str; ende = i.x + i.w; }
+      zeilenText.push(t.replace(/\s+/g, " ").trim());
+    });
+  }
+  return { text: zeilenText.join("\n"), seiten };
+}
+
 /** Alle Quali-Daten eines Tages aus den FIS-PDFs. Liefert { entries, protokoll }. */
 async function lesePdfs(eventid, season, datum) {
   const protokoll = [];
@@ -128,6 +176,21 @@ async function leseTeam(meta, blobs) {
   const raceid = fp.raceidZuCodex(html, codex);
   if (!raceid) return { entries: [], protokoll: [`Team ${codex}: Rennen auf der Event-Seite nicht gefunden`] };
   const seite = await holeText(`https://www.fis-ski.com/DB/general/results.html?sectorcode=SB&raceid=${raceid}`);
+  // Startliste (meist am Vorabend publiziert) für die Live-Zuordnung ablegen
+  const slUrl = fp.teamStartlistePdf(seite);
+  if (slUrl) {
+    try {
+      const res = await fetch(slUrl, { headers: UA });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const { text, seiten } = await leseTeamStartlistePdf(Buffer.from(await res.arrayBuffer()));
+      const sl = fp.parseTeamResultate(text), kurse = fp.kurseAusStartliste(seiten);
+      const teams = sl.map(t => ({ bib: t.bib, team: t.team, mitglieder: t.mitglieder.map(m => ({ name: m.name, gender: m.gender, kurs: kurse[m.fis] || null })) }));
+      // Nur verwenden, wenn jedes Team genau einmal Blau und einmal Rot hat
+      const ok = teams.length && teams.every(t => t.mitglieder.filter(m => m.kurs === "blau").length === 1 && t.mitglieder.filter(m => m.kurs === "rot").length === 1);
+      await blobs.getStore("testlauf").setJSON("teamStartliste-" + codex, { zeit: new Date().toISOString(), kurseOk: !!ok, teams });
+      protokoll.push(`Startliste: ${sl.length} Teams, Kurse ${ok ? "vollständig" : "UNVOLLSTÄNDIG"}`);
+    } catch (e) { protokoll.push("Startliste nicht lesbar: " + e.message); }
+  }
   const url = fp.teamResultatPdf(seite);
   if (!url) return { entries: [], protokoll: [`Team ${codex}: noch kein Resultat-PDF`] };
   const teams = fp.parseTeamResultate(await holePdfText(url));
@@ -317,7 +380,10 @@ exports.handler = async (event) => {
       const r = await leseTeam(meta, blobs);
       await blobs.getStore("testlauf").setJSON("teamLauf-" + meta.start, { zeit: new Date().toISOString(), ...r, entries: undefined, beispiele: r.entries.slice(0, 8) });
       if (!teamPlausibel(r)) return ok("Team: noch nicht vollständig – " + r.protokoll.join(" | "));
-      return ok(await teamSchreiben(meta, r));
+      const msg = await teamSchreiben(meta, r);
+      // Offizielle Zuordnung steht -> Live-Abruf schreibt für dieses Team-Event nichts mehr
+      if (/Firebase|keine Änderung/.test(msg)) await blobs.getStore("testlauf").setJSON("teamFinal-" + meta.start, { zeit: new Date().toISOString() });
+      return ok(msg);
     }
     if (!meta.eventid) return ok("Keine FIS-Event-ID im Kalender.");
     const { entries, protokoll, startlisten } = await lesePdfs(meta.eventid, SEASON, meta.start);
@@ -385,4 +451,28 @@ if (process.argv.includes("--selftest-pdf")) {
 }
 
 exports._lesePdfs = lesePdfs;
+exports._leseTeamStartlistePdf = leseTeamStartlistePdf;
 exports._leseTeam = leseTeam; exports._teamPlausibel = teamPlausibel; exports._upsertTeam = upsertTeam;   // für testlog ?pdfprobe (nur lesen, Ergänzung Michael/Claude)
+
+// Selbsttest Team-Startliste (Ergänzung Michael/Claude, 01.12.2026) mit dem echten
+// PDF von Snow Ruyi 29.11. und den dort live gemessenen Team-Zeiten:
+//   node functions/pdf-poller.js --selftest-team
+if (process.argv.includes("--selftest-team")) {
+  (async () => {
+    const fs = require("fs"), path = require("path");
+    const pruef = (txt, ok) => { console.log((ok ? "OK   " : "FEHL ") + txt); if (!ok) process.exitCode = 1; };
+    const { text, seiten } = await leseTeamStartlistePdf(fs.readFileSync(path.join(__dirname, "..", "test", "fixtures", "team-startliste-ruyi.pdf")));
+    const sl = fp.parseTeamResultate(text), kurse = fp.kurseAusStartliste(seiten);
+    const teams = sl.map(t => ({ bib: t.bib, team: t.team, mitglieder: t.mitglieder.map(m => ({ name: m.name, gender: m.gender, kurs: kurse[m.fis] || null })) }));
+    pruef("Startliste: 23 Teams", teams.length === 23);
+    pruef("Jedes Team genau 1x Blau und 1x Rot", teams.every(t => t.mitglieder.filter(m => m.kurs === "blau").length === 1 && t.mitglieder.filter(m => m.kurs === "rot").length === 1));
+    const live = [[17,"rot",39.8],[17,"blau",42.89],[18,"rot",45.65],[18,"blau",40.78],[19,"rot",42.46],[19,"blau",44.73],[20,"rot",43.87],[20,"blau",40.82],[21,"rot",41.88],[21,"blau",43.76],[22,"rot",44.89],[22,"blau",40.84],[23,"rot",40.79],[23,"blau",44.63],[24,"rot",44.4],[24,"blau",41.47],[25,"rot",41.56],[25,"blau",44],[26,"rot",44.78],[26,"blau",41.25],[27,"rot",41.06],[27,"blau",45.46],[28,"rot",45.81],[28,"blau",41.11],[29,"rot",40.65],[29,"blau",45.84],[30,"rot",47.14],[30,"blau",42.92],[31,"rot",42.48],[31,"blau",46.83],[32,"rot",44.08],[32,"blau",41.81],[33,"rot",45.32],[33,"blau",45.74],[34,"rot",46.71],[34,"blau",41.95],[35,"rot",51.58],[35,"blau",47.23],[36,"rot",52.5],[36,"blau",41.6],[37,"rot",45.05],[37,"blau",46.37],[38,"rot",46.55],[38,"blau",44.4],[39,"rot",42.97],[39,"blau",46.09]]
+      .map(([bib, kurs, zeit]) => ({ bib, kurs, zeit }));
+    const { entries } = fp.teamLiveZuordnung(teams, live);
+    const z = n => entries.find(e => e.name === n) || {};
+    pruef("Live: 46 von 46 zugeordnet", entries.length === 46);
+    for (const [n, t, k, g] of [["CAVIEZEL",39.8,"rot","maenner"],["BAETSCHI",42.89,"blau","frauen"],["PROMMEGGER",40.78,"blau","maenner"],
+      ["ANKELE",45.65,"rot","frauen"],["GAUDET",40.82,"blau","maenner"],["MOISAN",43.87,"rot","frauen"],["CASANOVA",41.56,"rot","maenner"],["VON SIEBENTHAL",44,"blau","frauen"]])
+      pruef(`${n} ${t} ${k} ${g}`, z(n).zeit === t && z(n).kurs === k && z(n).gender === g);
+  })();
+}

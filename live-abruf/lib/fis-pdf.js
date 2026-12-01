@@ -165,6 +165,61 @@ function teamResultatPdf(html) {
   return null;
 }
 
+/** Resultat-Seite -> URL des PDFs "Start List - Qualification" (ohne Run-Nummer). */
+function teamStartlistePdf(html) {
+  for (const chunk of html.split('data-link="').slice(1)) {
+    const url = chunk.slice(0, chunk.indexOf('"'));
+    if (!/competition-attachment\/.+\.pdf/.test(url)) continue;
+    const label = strip(chunk.slice(chunk.indexOf(">") + 1)).replace(/\s*download.*$/i, "").trim();
+    if (/^Start List/i.test(label) && /Qualification/i.test(label) && !/Run \d/i.test(label)) return url.replace(/&amp;/g, "&");
+  }
+  return null;
+}
+
+/**
+ * Kurs pro Person aus der Team-Startliste (Ergänzung Michael/Claude, 01.12.2026).
+ * Die FIS zeichnet unter jeder Person eine leere Zeit-Linie, entweder in der
+ * Spalte "BLUE COURSE" oder "RED COURSE" (Grafik, kein Text). Eingabe pro Seite:
+ * Textstücke [{ str, x, y }] und waagrechte Linien [{ x0, x1, y }] (PDF-Koordinaten).
+ * Ergebnis: { "<FIS-Code>": "blau"|"rot" }.
+ */
+function kurseAusStartliste(seiten) {
+  const kurse = {};
+  for (const { texte, linien } of seiten) {
+    const blau = texte.find(t => /BLUE COURSE/i.test(t.str)), rot = texte.find(t => /RED COURSE/i.test(t.str));
+    const total = texte.find(t => /^Total$/i.test(t.str.trim()));
+    if (!blau || !rot) continue;
+    const grenzeBR = rot.x - 4, grenzeRT = total ? total.x - 10 : rot.x + 2 * (rot.x - blau.x);
+    for (const t of texte) {
+      if (!/^\d{7}$/.test(t.str.trim())) continue;
+      // Linie knapp unter der Textzeile (Ruyi: 4.5 pt), nur Zeit-Spalten
+      const l = linien.filter(l => l.y < t.y && t.y - l.y < 9 && (l.x1 - l.x0) > 20 && (l.x1 - l.x0) < 200)
+        .map(l => ({ ...l, cx: (l.x0 + l.x1) / 2 }))
+        .filter(l => l.cx > blau.x - 15 && l.cx < grenzeRT)
+        .sort((a, b) => (t.y - a.y) - (t.y - b.y))[0];
+      if (l) kurse[t.str.trim()] = l.cx < grenzeBR ? "blau" : "rot";
+    }
+  }
+  return kurse;
+}
+
+/**
+ * Live-Zuordnung Team-Quali: Kurs pro Person aus der Startliste, Zeit pro Team
+ * und Kurs aus dem Live-Feed -> sofort Name, Geschlecht, Kurs.
+ * startliste: [{ bib, team, mitglieder: [{ name, gender, kurs }] }]
+ */
+function teamLiveZuordnung(startliste, live) {
+  const out = [], offen = [];
+  for (const t of startliste || []) {
+    for (const e of (live || []).filter(x => +x.bib === +t.bib && x.kurs)) {
+      const m = t.mitglieder.filter(m => m.kurs === e.kurs);
+      if (m.length === 1) out.push({ name: m[0].name, zeit: e.zeit, gender: m[0].gender, run: "q1", kurs: e.kurs, team: t.team });
+      else offen.push(`${t.team} ${e.kurs}`);
+    }
+  }
+  return { entries: out, offen };
+}
+
 /** Nachname wie in der App: Grossbuchstaben-Teil des Namens ("von SIEBENTHAL Xenia" -> "VON SIEBENTHAL"). */
 function nachname(voll) {
   const t = String(voll).trim().split(/\s+/);
@@ -210,4 +265,4 @@ function teamEintraege(teams, live) {
 }
 
 module.exports = { parseEventRennen, parseAnhaenge, parseStartlistePdf, parseResultatePdf, parseResultate2Pdf, genderAus,
-                   raceidZuCodex, teamResultatPdf, parseTeamResultate, teamEintraege, nachname };
+                   raceidZuCodex, teamResultatPdf, teamStartlistePdf, parseTeamResultate, teamEintraege, kurseAusStartliste, teamLiveZuordnung, nachname };
