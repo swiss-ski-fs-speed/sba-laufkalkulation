@@ -16,6 +16,55 @@ const SEASON = "2027";
 const UA = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 sba-laufkalkulation (read-only)" };
 const strip = h => h.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 
+/**
+ * Feste Notizen zu Renntagen, die sich nicht aus dem Journal ablesen lassen
+ * (Ergänzung Michael/Claude, 04.12.2026). Werden als eigene Punkte angezeigt.
+ */
+const NOTIZEN = {
+  "2026-11-28-einzel": [
+    { titel: "Während des Rennens", ok: false, text: "Keine Live-Zeiten: Live-Adresse falsch angenommen (lv-sb… statt lv-sbpq…), Snowboard-Feed anders aufgebaut als alpin, PDF-Leser fand die Rennen nicht. Korrigiert in sba-v8 bis v10." },
+    { titel: "Nachträglich geladen", ok: true, text: "28.11. 16:30 PDF-Weg 140 Zeiten (alle mit Kurs), 16:36 in die App geschrieben (Top 8 pro Kurs). Werte mit FIS-Live-Seite abgeglichen." },
+  ],
+  "2026-11-29-team": [
+    { titel: "Während des Rennens", ok: true, text: "Team-Feed live vollständig aufgezeichnet (46 Zeiten, 04:18–04:55), damals bewusst nur Mitschnitt (Team-Modus noch nicht gebaut)." },
+    { titel: "Nachträglich geladen", ok: true, text: "29.11. 11:10 aus Resultat-PDF + Live-Feed, 46 von 46 Zeiten zugeordnet (Team-Modus sba-v11), danach in die App geschrieben." },
+  ],
+};
+
+const hhmm = iso => iso ? new Date(iso).toLocaleTimeString("de-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit" }) : "–";
+const tagZH = iso => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+
+/** Nachkontrolle aus dem Journal: was kam live an, was ging in die App, was lieferte das PDF */
+async function nachkontrolle(r, blobs, p) {
+  const st = blobs.getStore("testlauf");
+  const status = (await st.get("status", { type: "json" })) || { laeufe: {}, log: [] };
+  // Live-Zeiten pro Codex
+  const teile = []; let alleDa = true;
+  for (const c of r.codexe) {
+    const l = status.laeufe["sbpq" + c.codex];
+    const lbl = c.gender === "team" ? "Team" : c.gender === "frauen" ? "Frauen" : "Männer";
+    if (!l || !l.maxZeiten) { alleDa = false; teile.push(`${lbl} ${c.codex}: keine`); continue; }
+    const z = Object.values(l.erstGesehen || {}).filter(t => tagZH(t) === r.datum).sort();
+    teile.push(`${lbl} ${c.codex}: ${l.maxZeiten} Zeiten (mit Kurs ${l.mitKurs != null ? l.mitKurs : "?"})` + (z.length ? `, live ${hhmm(z[0])}–${hhmm(z[z.length - 1])}` : ""));
+  }
+  p("nach-live", "Live-Zeiten empfangen", alleDa, teile.join(" | "));
+  // Schreiben in die App (Live-Abruf) laut Journal
+  const tagLog = (status.log || []).filter(x => tagZH(x.t) === r.datum);
+  const geschrieben = tagLog.filter(x => /Firebase aktualisiert|Team live: .*Firebase aktualisiert/.test(x.msg));
+  const abgleich = tagLog.filter(x => /^Kurs-Abgleich/.test(x.msg)).pop();
+  const fehler = tagLog.filter(x => /^Fehler/.test(x.msg));
+  if (geschrieben.length) p("nach-app", "Live → App geschrieben", true, `${geschrieben.length}× aktualisiert, erstmals ${hhmm(geschrieben[0].t)}, zuletzt ${hhmm(geschrieben[geschrieben.length - 1].t)}` +
+    (abgleich ? " · " + abgleich.msg.replace(/^Kurs-Abgleich: /, "Abgleich: ").slice(0, 160) : ""));
+  else if (tagLog.length) p("nach-app", "Live → App geschrieben", false, "laut Journal nie geschrieben" + (abgleich ? " · " + abgleich.msg.slice(0, 160) : ""));
+  else p("nach-app", "Live → App geschrieben", null, "kein Journal für diesen Tag (älter als das Journal)");
+  if (fehler.length) p("nach-fehler", "Fehlermeldungen", false, `${fehler.length}× – zuletzt ${hhmm(fehler[fehler.length - 1].t)}: ${fehler[fehler.length - 1].msg.slice(0, 140)}`);
+  // Resultat-PDF
+  const pdf = await st.get((r.art === "team" ? "teamLauf-" : "pdfLauf-") + r.datum, { type: "json" });
+  if (pdf) p("nach-pdf", "Resultat-PDF gelesen", r.art === "team" ? !!(pdf.protokoll || []).find(x => /Zugeordnet: [1-9]/.test(x)) : pdf.zeiten > 0,
+    (r.art === "team" ? (pdf.protokoll || []).join(" | ") : `${pdf.zeiten} Zeiten (mit Kurs ${pdf.mitKurs})`) + " · Stand " + hhmm(pdf.zeit));
+  else p("nach-pdf", "Resultat-PDF gelesen", null, "noch kein Stand");
+}
+
 function heute() { return new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" }); }
 function plusTage(d, n) { return new Date(new Date(d + "T12:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10); }
 
@@ -93,7 +142,7 @@ async function pruefeRenntag(r, hilfen) {
       const sl = f.data.startlist || {}; const ph = f.data.runno && sl[f.data.runno[0]] != null ? f.data.runno[0] : Object.keys(sl)[0];
       const n = Object.values(((sl[ph] || {})[0] || {})[0] || {}).length;
       let zeiten = 0; try { zeiten = hilfen.decodeFeed(f.data).length; } catch (e) { /* egal */ }
-      st.push({ c, ok: true, t: `${n} am Start` + (zeiten ? `, ${zeiten} Zeiten` : "") + (f.data.message ? ` · «${String(f.data.message).slice(0, 40)}»` : "") });
+      st.push({ c, ok: true, t: `${n} am Start` + (zeiten ? `, ${zeiten} Zeiten` : "") + (f.data.message && !/^(Wo)?[Mm]en's /.test(f.data.message) ? ` · «${String(f.data.message).slice(0, 60)}»` : "") });
     }
     const alleOk = st.every(x => x.ok);
     p("feed", "Live-Feed (Daten)", alleOk ? true : (tageBis <= 0 ? false : null),
@@ -125,6 +174,11 @@ async function pruefeRenntag(r, hilfen) {
     }
   } catch (e) { p("startliste", "Startliste (PDF)", null, "nicht prüfbar (" + e.message + ")"); }
 
+  // Nach dem Start: Nachkontrolle (bleibt gespeichert, damit man später sieht, was ankam)
+  if (tageBis <= 0 && hilfen.blobs) {
+    try { await nachkontrolle(r, hilfen.blobs, p); } catch (e) { p("nach", "Nachkontrolle", null, "nicht möglich (" + e.message + ")"); }
+  }
+  for (const n of NOTIZEN[r.datum + "-" + r.art] || []) p("notiz", n.titel, n.ok, n.text);
   return { datum: r.datum, ort: r.ort, art: r.art, disziplin: r.disziplin, zeit: new Date().toISOString(), punkte };
 }
 

@@ -1,7 +1,7 @@
 /**
  * Vorbereitungs-Check (Netlify Scheduled Function, alle 30 Min.)
  * Ergänzung Michael/Claude, 04.12.2026 – siehe lib/vorbereitung.js.
- * Prüft Renntage von heute bis in 2 Tagen und legt das Ergebnis im Blob
+ * Prüft Renntage von gestern (Nachkontrolle) bis in 2 Tagen (Vorbereitung) und legt das Ergebnis im Blob
  * "vorbereitung" ab (lesbar über /.netlify/functions/datenstand).
  */
 const { alleRenntage, pruefeRenntag, heute, plusTage } = require("../lib/vorbereitung.js");
@@ -10,8 +10,9 @@ async function pruefen(event, nurDatum) {
   const blobs = require("@netlify/blobs");
   if (event && event.blobs) blobs.connectLambda(event);
   const P = require("./poller.js")._test, PP = require("./pdf-poller.js");
-  const h = heute(), bis = plusTage(h, 2);
-  const faellig = alleRenntage().filter(r => nurDatum ? r.datum === nurDatum : r.datum >= h && r.datum <= bis);
+  // Von gestern (Nachkontrolle nach dem Rennen) bis in 2 Tagen (Vorbereitung)
+  const h = heute(), von = plusTage(h, -1), bis = plusTage(h, 2);
+  const faellig = alleRenntage().filter(r => nurDatum ? r.datum === nurDatum : r.datum >= von && r.datum <= bis);
   const store = blobs.getStore("testlauf");
   const alt = (await store.get("vorbereitung", { type: "json" })) || { rennen: {} };
   for (const r of faellig) {
@@ -21,8 +22,7 @@ async function pruefen(event, nurDatum) {
     alt.zeit = new Date().toISOString();
     await store.setJSON("vorbereitung", alt);   // nach jedem Renntag speichern (Laufzeitgrenze 30 s)
   }
-  // alte Einträge (> 14 Tage vorbei) entfernen
-  for (const k of Object.keys(alt.rennen)) if (alt.rennen[k].datum < plusTage(h, -14)) delete alt.rennen[k];
+  // Einträge bleiben die ganze Saison gespeichert (Nachweis, was geladen war)
   alt.zeit = new Date().toISOString();
   await store.setJSON("vorbereitung", alt);
   return faellig.length;

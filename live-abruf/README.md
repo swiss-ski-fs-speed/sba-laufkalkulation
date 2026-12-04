@@ -148,3 +148,7 @@ schreibt nie in die App, Ergebnis im Journal.
   Team: Kurs pro Person). Nur lesend gegenüber FIS. Ergebnis im Blob `vorbereitung`.
 - **`functions/datenstand.js`** (GET, CORS für die App): Vorbereitung + Kurzstand des Live-Journals.
   `?pruefen=JJJJ-MM-TT` prüft einen Renntag sofort.
+- **sba-v15:** Vorbereitung & Kontrolle auch auf der CC-Hauptseite (zum gewählten Event).
+  Die Prüfung läuft von gestern (Nachkontrolle: Live-Zeiten empfangen, Live → App,
+  Fehlermeldungen, Resultat-PDF) bis in 2 Tagen und bleibt die ganze Saison gespeichert.
+  Feste Notizen zu Renntagen in `lib/vorbereitung.js` (`NOTIZEN`, z. B. Snow Ruyi).

@@ -407,6 +407,13 @@ table.ptab tr:last-child td{border-bottom:none}
 .ds-pt .i{font-weight:900;text-align:center} .ds-pt .i.ok{color:var(--good)} .ds-pt .i.no{color:var(--red)} .ds-pt .i.na{color:var(--faint)}
 .ds-pt .t{font-weight:650} .ds-pt .x{color:var(--ink2)}
 @media(max-width:640px){.ds-pt{grid-template-columns:22px 1fr}.ds-pt .x{grid-column:2}}
+.vb-panel{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:12px}
+.vb-panel summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.vb-panel summary::-webkit-details-marker{display:none}
+.vb-panel summary b{font-size:13.5px}
+.vb-panel summary .m{color:var(--muted);font-size:12px}
+.vb-panel summary button{margin-left:auto;font-size:12px;font-weight:700;color:var(--blau);background:var(--blau-soft);border-radius:8px;padding:4px 9px}
+.vb-panel .pts{margin-top:6px}
 .ds-legende{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:4px 0 10px}
 .ds-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .ds-scroll .ds-tbl{min-width:640px}
@@ -917,6 +924,7 @@ function enterApp() {
   render();
   updateStatus();
   if (ui.role === "cc" && dbEmpty && FB) schedulePush();   // Datenbank mit Startdaten befüllen
+  if (ui.role === "cc") vbStarten();
 }
 
 /* ---------- Render-Weiche ---------- */
@@ -931,6 +939,7 @@ function render() {
   const ev = currentEvent();
   if (ui.role === "coach") { renderCoachPicker(); renderCoach(c, ev); return; }
   $("#evpick").hidden = true;
+  if (ev) c.appendChild(vbPanel(ev));
   if (!ev) {
     c.appendChild(el("div", { class: "card" }, el("div", { class: "empty-hint" }, "Kein Event vorhanden. Lege über das Menü (⋮) ein neues Event an.")));
     return;
@@ -1691,8 +1700,18 @@ async function dsVorbereitung(box, heute, pruefDatum) {
   const fmtZ = iso => iso ? new Date(iso).toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
   box.appendChild(el("h3", null, "Vorbereitung & Live · nächste Renntage",
     el("span", { class: "r" }, "System " + (d.version || "?") + " · geprüft " + fmtZ(d.vorbereitung && d.vorbereitung.zeit))));
-  const kommende = Object.values(vb).filter(r => r.datum >= heute).sort((a, b) => a.datum.localeCompare(b.datum) || a.art.localeCompare(b.art));
-  if (!kommende.length) box.appendChild(el("div", { class: "ds-hint" }, "In den nächsten 2 Tagen kein Renntag. Geprüft wird automatisch ab 2 Tage vor jedem Rennen, alle 30 Minuten."));
+  const gestern = new Date(new Date(heute + "T12:00:00").getTime() - 864e5).toISOString().slice(0, 10);
+  const kommende = Object.values(vb).filter(r => r.datum >= gestern).sort((a, b) => a.datum.localeCompare(b.datum) || a.art.localeCompare(b.art));
+  // Renntage laut Kalender in den nächsten 2 Tagen, die noch nicht geprüft sind
+  const bis = new Date(new Date(heute + "T12:00:00").getTime() + 2 * 864e5).toISOString().slice(0, 10);
+  const geprueft = new Set(kommende.map(r => r.datum));
+  const offen = [...new Set([...FIS_WC_2627, ...FIS_TEAM_2627.filter(t => !t.ohneQuali)].map(r => r.datum))]
+    .filter(d => d >= heute && d <= bis && !geprueft.has(d)).sort();
+  for (const dt of offen) box.appendChild(el("div", { class: "ds-vb" }, el("div", { class: "k" },
+    el("b", null, (dt === heute ? "Heute · " : fmtDatum(dt) + " · ") + [...FIS_WC_2627, ...FIS_TEAM_2627].filter(r => r.datum === dt).map(r => r.ort + (FIS_TEAM_2627.includes(r) ? " Team" : "")).join(", ")),
+    el("span", null, "noch nicht geprüft – die automatische Prüfung läuft alle 30 Minuten"),
+    el("button", { onclick: () => dsVorbereitung(box, heute, dt) }, "Jetzt prüfen"))));
+  if (!kommende.length && !offen.length) box.appendChild(el("div", { class: "ds-hint" }, "In den nächsten 2 Tagen kein Renntag. Geprüft wird automatisch ab 2 Tage vor jedem Rennen, alle 30 Minuten."));
   for (const r of kommende) {
     const card = el("div", { class: "ds-vb" });
     const offen = r.punkte.filter(x => x.ok === false).length;
@@ -1719,6 +1738,68 @@ async function dsVorbereitung(box, heute, pruefDatum) {
       el("span", { class: "t" }, fmtZ(m.t)), el("span", { class: "x" }, m.msg)));
     box.appendChild(card);
   }
+}
+
+/* ===== Vorbereitung & Kontrolle auf der Hauptseite (nur CC) =====
+   Zeigt zum gewählten Event die Prüfpunkte des automatischen Abrufs (vor dem
+   Rennen: FIS-Kalender, Live-Seite, Feed, Startliste; danach: was live ankam,
+   was in die App ging, Resultat-PDF) plus den Stand in der App.
+   Daten alle 5 Min. neu, ohne die Seite neu aufzubauen. (Ergänzung 04.12.2026) */
+const VB = { daten: null, zeit: 0, timer: null, laedt: false };
+function vbStarten() {
+  vbLaden();
+  if (!VB.timer) VB.timer = setInterval(() => { if (ui.role === "cc" && document.visibilityState === "visible") vbLaden(); }, 5 * 60e3);
+}
+async function vbLaden(pruefDatum) {
+  if (VB.laedt) return; VB.laedt = true; vbAktualisieren(pruefDatum);
+  try {
+    const res = await fetch(DATENSTAND_URL + (pruefDatum ? "?pruefen=" + pruefDatum : ""), { cache: "no-store" });
+    if (res.ok) { VB.daten = await res.json(); VB.zeit = Date.now(); VB.fehler = null; } else VB.fehler = "HTTP " + res.status;
+  } catch (e) { VB.fehler = e.message; }
+  VB.laedt = false; vbAktualisieren();
+}
+function vbAktualisieren(pruefDatum) {
+  const alt = document.getElementById("vbPanel");
+  const ev = currentEvent();
+  if (alt && ev) alt.replaceWith(vbPanel(ev, pruefDatum));
+}
+function vbPanel(ev, pruefDatum) {
+  const team = /team/i.test(ev.ort || "");
+  const imKalender = (team ? FIS_TEAM_2627 : FIS_WC_2627).some(r => r.datum === ev.datum);
+  const box = el("details", { class: "vb-panel", id: "vbPanel" });
+  let zu = false; try { zu = localStorage.getItem("sba-vb-zu") === "1"; } catch (e) {}
+  if (!zu) box.open = true;
+  box.addEventListener("toggle", () => { try { localStorage.setItem("sba-vb-zu", box.open ? "0" : "1"); } catch (e) {} });
+  if (!imKalender) { box.hidden = true; return box; }   // Archiv/manuelle Events: keine Aufzeichnung
+  const heute = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+  const r = VB.daten && VB.daten.vorbereitung && VB.daten.vorbereitung.rennen && VB.daten.vorbereitung.rennen[ev.datum + (team ? "-team" : "-einzel")];
+  const fmtZ = iso => iso ? new Date(iso).toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
+  const punkte = r ? r.punkte.slice() : [];
+  // Stand in der App (aus den App-Daten selbst)
+  const laeufe = team ? [["q1", "Team"]] : [["q1", "Q1"], ["q2", "Q2"]];
+  const teile = [], fehlt = [];
+  for (const [id, lbl] of laeufe) for (const g of ["frauen", "maenner"]) {
+    const z = dsZelle(ev, id, g);
+    teile.push(`${lbl} ${DS_G[g]} ${z.blau}/${z.rot}`);
+    if (z.blau < z.soll || z.rot < z.soll) fehlt.push(`${lbl} ${DS_G[g]}`);
+  }
+  const vorbei = ev.datum < heute, total = teile.some(t => !/ 0\/0$/.test(t));
+  punkte.push({ titel: "In der App (Blau/Rot)", ok: !fehlt.length ? true : (vorbei ? false : (total ? null : null)),
+    text: teile.join(" · ") + (fehlt.length && (vorbei || total) ? " – unter Soll: " + fehlt.join(", ") : "") });
+  const nOk = punkte.filter(x => x.ok === true).length, nNo = punkte.filter(x => x.ok === false).length;
+  box.appendChild(el("summary", null,
+    el("b", null, "Vorbereitung & Kontrolle"),
+    el("span", { class: "m" }, VB.laedt ? (pruefDatum ? "prüfe …" : "lade …") : r ? `✓ ${nOk}  ✗ ${nNo} · geprüft ${fmtZ(r.zeit)}` : (VB.fehler ? "Status nicht erreichbar (" + VB.fehler + ")" : "noch nicht geprüft")),
+    el("button", { onclick: e => { e.preventDefault(); vbLaden(ev.datum); } }, "Jetzt prüfen")));
+  const pts = el("div", { class: "pts" });
+  if (!r && !VB.laedt) pts.appendChild(el("div", { class: "ds-hint" }, ev.datum > heute
+    ? "Wird automatisch ab 2 Tage vor dem Rennen alle 30 Minuten geprüft – oder jetzt mit «Jetzt prüfen»."
+    : "Für dieses Rennen liegt noch keine Prüfung vor – «Jetzt prüfen» erstellt die Nachkontrolle."));
+  for (const x of punkte) pts.appendChild(el("div", { class: "ds-pt" },
+    el("span", { class: "i " + (x.ok === true ? "ok" : x.ok === false ? "no" : "na") }, x.ok === true ? "✓" : x.ok === false ? "✗" : "·"),
+    el("span", { class: "t" }, x.titel), el("span", { class: "x" }, x.text || "")));
+  box.appendChild(pts);
+  return box;
 }
 
 function openDatenstand() {

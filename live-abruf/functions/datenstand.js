@@ -18,7 +18,7 @@ exports.handler = async (event) => {
     if (event && event.blobs) connectLambda(event);
     const q = event.queryStringParameters || {};
     if (q.pruefen) await require("./vorbereitung.js")._pruefen(event, String(q.pruefen).replace(/[^0-9-]/g, ""));
-    const store = getStore("testlauf");
+    const store = getStore({ name: "testlauf", consistency: "strong" });   // eben geprüftes sofort sichtbar
     const vorbereitung = await store.get("vorbereitung", { type: "json" });
     const status = await store.get("status", { type: "json" });
     const laeufe = {};
