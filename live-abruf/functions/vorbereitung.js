@@ -25,11 +25,11 @@ async function pruefen(event, nurDatum) {
   // Einträge bleiben die ganze Saison gespeichert (Nachweis, was geladen war)
   alt.zeit = new Date().toISOString();
   await store.setJSON("vorbereitung", alt);
-  return faellig.length;
+  return { anzahl: faellig.length, daten: alt };
 }
 
 exports.handler = async (event) => {
-  try { const n = await pruefen(event); return { statusCode: 200, body: `Vorbereitung: ${n} Renntag(e) geprüft.` }; }
+  try { const r = await pruefen(event); return { statusCode: 200, body: `Vorbereitung: ${r.anzahl} Renntag(e) geprüft.` }; }
   catch (e) { console.error(e); return { statusCode: 500, body: String(e.message || e) }; }
 };
 exports._pruefen = pruefen;

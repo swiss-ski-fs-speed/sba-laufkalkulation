@@ -17,9 +17,11 @@ exports.handler = async (event) => {
   try {
     if (event && event.blobs) connectLambda(event);
     const q = event.queryStringParameters || {};
-    if (q.pruefen) await require("./vorbereitung.js")._pruefen(event, String(q.pruefen).replace(/[^0-9-]/g, ""));
-    const store = getStore({ name: "testlauf", consistency: "strong" });   // eben geprüftes sofort sichtbar
-    const vorbereitung = await store.get("vorbereitung", { type: "json" });
+    // Nach "Jetzt prüfen" das frische Ergebnis direkt zurückgeben (Blob-Lesen ist
+    // nur "eventual consistent" – strong consistency ist hier nicht verfügbar)
+    const frisch = q.pruefen ? await require("./vorbereitung.js")._pruefen(event, String(q.pruefen).replace(/[^0-9-]/g, "")) : null;
+    const store = getStore("testlauf");
+    const vorbereitung = frisch ? frisch.daten : await store.get("vorbereitung", { type: "json" });
     const status = await store.get("status", { type: "json" });
     const laeufe = {};
     for (const [k, l] of Object.entries((status && status.laeufe) || {})) {
