@@ -137,3 +137,14 @@ schreibt nie in die App, Ergebnis im Journal.
   (`kurseOk`), sonst wartet er auf das Resultat-PDF. Nach dem Resultat-PDF schreibt nur
   noch der PDF-Abruf (`teamFinal-<datum>`). Test: `node functions/pdf-poller.js --selftest-team`
   (echtes PDF Snow Ruyi in `test/fixtures/team-startliste-ruyi.pdf`).
+
+## Nachtrag 04.12.2026 (sba-v14, Ergänzung Michael/Claude) – Datenstand & Vorbereitung
+
+- **App, Command Center → «Datenstand»:** pro Wettkampf, was geladen ist (Q1/Q2, Frauen/Männer,
+  Blau/Rot) und was fehlt; oben «Vorbereitung & Live» für die nächsten Renntage.
+- **`functions/vorbereitung.js`** (alle 30 Min.): prüft Renntage von heute bis in 2 Tagen –
+  Rennen im FIS-Kalender (Codex, Startzeit, Status), Live-Seite verlinkt (lv-sbpq…),
+  Live-Feed liefert Daten, Startliste als PDF publiziert und gelesen (Blau/Rot pro Startnummer;
+  Team: Kurs pro Person). Nur lesend gegenüber FIS. Ergebnis im Blob `vorbereitung`.
+- **`functions/datenstand.js`** (GET, CORS für die App): Vorbereitung + Kurzstand des Live-Journals.
+  `?pruefen=JJJJ-MM-TT` prüft einen Renntag sofort.

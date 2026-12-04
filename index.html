@@ -399,6 +399,14 @@ table.ptab tr:last-child td{border-bottom:none}
 .ds-fehlt{background:#fde7e5;color:var(--red-d)} .ds-heute{background:var(--blau-soft);color:var(--blau)}
 .ds-kommend{background:var(--st-track);color:var(--muted)}
 .ds-hint{font-size:11.5px;color:var(--muted);margin-top:2px}
+.ds-vb{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+.ds-vb .k{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}
+.ds-vb .k b{font-size:14px} .ds-vb .k span{font-size:11.5px;color:var(--muted)}
+.ds-vb .k button{margin-left:auto;font-size:12px;font-weight:700;color:var(--blau);background:var(--blau-soft);border-radius:8px;padding:4px 9px}
+.ds-pt{display:grid;grid-template-columns:22px minmax(120px,190px) 1fr;gap:6px;font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)}
+.ds-pt .i{font-weight:900;text-align:center} .ds-pt .i.ok{color:var(--good)} .ds-pt .i.no{color:var(--red)} .ds-pt .i.na{color:var(--faint)}
+.ds-pt .t{font-weight:650} .ds-pt .x{color:var(--ink2)}
+@media(max-width:640px){.ds-pt{grid-template-columns:22px 1fr}.ds-pt .x{grid-column:2}}
 .ds-legende{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:4px 0 10px}
 .ds-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .ds-scroll .ds-tbl{min-width:640px}
@@ -1592,6 +1600,7 @@ function statsVorgaben() {
    Übersicht pro Wettkampf: was ist in der App geladen, was fehlt noch.
    Liest nur den aktuellen App-Stand (Firebase), schreibt nichts.
    (Ergänzung Michael/Claude, 04.12.2026) */
+const DATENSTAND_URL = "https://sba-live-abruf.netlify.app/.netlify/functions/datenstand";
 const DS_SOLL = { frauen: 5, maenner: 8 };   // wie in der Auswertung: Frauen Top 5, Männer Top 8
 const DS_G = { frauen: "Frauen", maenner: "Männer" };
 
@@ -1662,6 +1671,56 @@ function dsTabelle(titel, rennen, team, heute, zaehler) {
   sec.appendChild(el("div", { class: "ds-scroll" }, tbl));
   return { sec, genutzt };
 }
+/* Vorbereitung & Live (vom automatischen Abruf auf Netlify, alle 30 Min. geprüft) */
+async function dsVorbereitung(box, heute, pruefDatum) {
+  box.innerHTML = "";
+  box.appendChild(el("h3", null, "Vorbereitung & Live · nächste Renntage", el("span", { class: "r" }, pruefDatum ? "prüfe " + fmtDatum(pruefDatum) + " …" : "lade …")));
+  let d;
+  try {
+    const res = await fetch(DATENSTAND_URL + (pruefDatum ? "?pruefen=" + pruefDatum : ""), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    d = await res.json();
+  } catch (e) {
+    box.innerHTML = "";
+    box.appendChild(el("h3", null, "Vorbereitung & Live"));
+    box.appendChild(el("div", { class: "ds-hint" }, "Status des automatischen Abrufs nicht erreichbar (" + e.message + ")." + (pruefDatum ? " Die Prüfung läuft ohnehin alle 30 Minuten automatisch." : "")));
+    return;
+  }
+  box.innerHTML = "";
+  const vb = (d.vorbereitung && d.vorbereitung.rennen) || {};
+  const fmtZ = iso => iso ? new Date(iso).toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
+  box.appendChild(el("h3", null, "Vorbereitung & Live · nächste Renntage",
+    el("span", { class: "r" }, "System " + (d.version || "?") + " · geprüft " + fmtZ(d.vorbereitung && d.vorbereitung.zeit))));
+  const kommende = Object.values(vb).filter(r => r.datum >= heute).sort((a, b) => a.datum.localeCompare(b.datum) || a.art.localeCompare(b.art));
+  if (!kommende.length) box.appendChild(el("div", { class: "ds-hint" }, "In den nächsten 2 Tagen kein Renntag. Geprüft wird automatisch ab 2 Tage vor jedem Rennen, alle 30 Minuten."));
+  for (const r of kommende) {
+    const card = el("div", { class: "ds-vb" });
+    const offen = r.punkte.filter(x => x.ok === false).length;
+    card.appendChild(el("div", { class: "k" },
+      el("b", null, (r.datum === heute ? "Heute · " : fmtDatum(r.datum) + " · ") + r.ort + (r.art === "team" ? " Team" : "") + " · " + (r.disziplin || "")),
+      el("span", null, offen ? offen + " Problem(e)" : "bereit, soweit fällig"),
+      el("span", null, "geprüft " + fmtZ(r.zeit)),
+      el("button", { onclick: () => dsVorbereitung(box, heute, r.datum) }, "Jetzt prüfen")));
+    for (const x of r.punkte) card.appendChild(el("div", { class: "ds-pt" },
+      el("span", { class: "i " + (x.ok === true ? "ok" : x.ok === false ? "no" : "na") }, x.ok === true ? "✓" : x.ok === false ? "✗" : "·"),
+      el("span", { class: "t" }, x.titel), el("span", { class: "x" }, x.text || "")));
+    box.appendChild(card);
+  }
+  // Live heute: Stand der Feeds und letzte Meldungen des Abrufs
+  const heuteRennen = kommende.filter(r => r.datum === heute);
+  const laeufe = Object.entries(d.laeufe || {}).filter(([, l]) => l.zuletzt && new Date(l.zuletzt) > new Date(Date.now() - 36 * 3600e3));
+  if (heuteRennen.length || laeufe.length) {
+    const card = el("div", { class: "ds-vb" }, el("div", { class: "k" }, el("b", null, "Live-Abruf (letzte 36 h)"), el("span", null, "Journal " + fmtZ(d.aktualisiert))));
+    for (const [k, l] of laeufe) card.appendChild(el("div", { class: "ds-pt" },
+      el("span", { class: "i " + (l.maxZeiten ? "ok" : "na") }, l.maxZeiten ? "✓" : "·"),
+      el("span", { class: "t" }, k), el("span", { class: "x" }, `${l.letzterStand || "–"}${l.mitKurs != null ? " · mit Kurs " + l.mitKurs : ""}${l.message ? " · «" + l.message + "»" : ""} · zuletzt ${fmtZ(l.zuletzt)}`)));
+    for (const m of (d.log || []).slice(-6)) card.appendChild(el("div", { class: "ds-pt" },
+      el("span", { class: "i " + (/Fehler|nichts freigegeben|abweichend [1-9]/i.test(m.msg) ? "no" : "na") }, /Fehler/i.test(m.msg) ? "✗" : "·"),
+      el("span", { class: "t" }, fmtZ(m.t)), el("span", { class: "x" }, m.msg)));
+    box.appendChild(card);
+  }
+}
+
 function openDatenstand() {
   const page = $("#statsPage");
   page.innerHTML = "";
@@ -1678,6 +1737,9 @@ function openDatenstand() {
       (state.updatedAt ? " · letzte Speicherung " + new Date(state.updatedAt).toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "")));
     const kpis = el("div", { class: "st-kpis" });
     paper.appendChild(kpis);
+    const vbBox = el("div", { class: "st-sec" });
+    paper.appendChild(vbBox);
+    dsVorbereitung(vbBox, heute);
     paper.appendChild(el("div", { class: "ds-legende", html:
       `Zellen: Anzahl Zeiten <span style="color:var(--blau);font-weight:700">Blau</span> / <span style="color:var(--rot);font-weight:700">Rot</span> · Soll pro Kurs: Frauen ${DS_SOLL.frauen}, Männer ${DS_SOLL.maenner} · Zeile antippen öffnet das Event` }));
     const einzel = dsTabelle("Weltcup · Einzel-Quali", FIS_WC_2627, false, heute, zaehler);

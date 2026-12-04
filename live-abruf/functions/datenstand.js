@@ -1,0 +1,34 @@
+/**
+ * Datenstand für das Command Center (Ergänzung Michael/Claude, 04.12.2026)
+ * GET /.netlify/functions/datenstand            -> Vorbereitung + Live-Journal (Kurzform)
+ * GET /.netlify/functions/datenstand?pruefen=JJJJ-MM-TT -> Renntag jetzt prüfen (nur lesend gegenüber FIS)
+ * Enthält nur öffentliche FIS-Daten und Statusmeldungen (wie testlog), keine App-Daten.
+ */
+const { getStore, connectLambda } = require("@netlify/blobs");
+const { VERSION } = require("./poller.js");
+const ORIGINS = ["https://swiss-ski-fs-speed.github.io"];
+
+exports.handler = async (event) => {
+  const origin = (event.headers || {}).origin || "";
+  const ok = ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+    "Access-Control-Allow-Origin": ok ? origin : ORIGINS[0], "Access-Control-Allow-Methods": "GET, OPTIONS", "Vary": "Origin" };
+  if (event.httpMethod === "OPTIONS") return { statusCode: 204, headers, body: "" };
+  try {
+    if (event && event.blobs) connectLambda(event);
+    const q = event.queryStringParameters || {};
+    if (q.pruefen) await require("./vorbereitung.js")._pruefen(event, String(q.pruefen).replace(/[^0-9-]/g, ""));
+    const store = getStore("testlauf");
+    const vorbereitung = await store.get("vorbereitung", { type: "json" });
+    const status = await store.get("status", { type: "json" });
+    const laeufe = {};
+    for (const [k, l] of Object.entries((status && status.laeufe) || {})) {
+      if (!/^sbpq/.test(k)) continue;
+      laeufe[k] = { zuletzt: l.zuletzt, letzterStand: l.letzterStand, message: l.message, maxZeiten: l.maxZeiten, mitKurs: l.mitKurs, verlauf: (l.verlauf || []).slice(-3) };
+    }
+    const log = ((status && status.log) || []).filter(x => !/^Feeds:/.test(x.msg)).slice(-12);
+    return { statusCode: 200, headers, body: JSON.stringify({ version: VERSION, aktualisiert: status && status.aktualisiert, vorbereitung, laeufe, log }) };
+  } catch (e) {
+    return { statusCode: 500, headers, body: JSON.stringify({ fehler: String(e.message || e) }) };
+  }
+};

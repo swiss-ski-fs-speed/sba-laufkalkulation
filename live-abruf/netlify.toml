@@ -11,3 +11,8 @@
 # offizielle Quali-PDFs (Startlisten/Resultate) publiziert wurden.
 [functions."pdf-poller"]
   schedule = "*/5 * * * *"
+
+# Vorbereitungs-Check (Ergänzung Michael/Claude, 04.12.2026): prüft die Renntage
+# von heute bis in 2 Tagen (FIS-Kalender, Live-Seite, Feed, Startlisten).
+[functions."vorbereitung"]
+  schedule = "*/30 * * * *"
