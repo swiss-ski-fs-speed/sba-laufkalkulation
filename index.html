@@ -382,6 +382,27 @@ table.ptab tr:last-child td{border-bottom:none}
 .st-keys li::before{content:"";position:absolute;left:0;top:6px;width:8px;height:8px;border-radius:50%;background:var(--red)}
 .st-foot{margin-top:16px;padding-top:10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .st-empty{padding:40px 10px;text-align:center;color:var(--muted)}
+/* Datenstand (Ergänzung Michael/Claude, 04.12.2026) */
+.ds-tbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.ds-tbl th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;text-align:left;padding:6px 6px;border-bottom:1.5px solid var(--ink)}
+.ds-tbl td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.ds-tbl tr.klick{cursor:pointer}
+.ds-tbl tr.klick:hover td{background:var(--field)}
+.ds-tbl .rn{font-weight:700;color:var(--ink)}
+.ds-tbl .dt{white-space:nowrap;color:var(--ink2)}
+.ds-c{white-space:nowrap;font-weight:650}
+.ds-c .b{color:var(--blau)} .ds-c .r{color:var(--rot)}
+.ds-c.leer{color:var(--faint);font-weight:400}
+.ds-c.teil{background:#fff4e0}
+.ds-badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:800;white-space:nowrap}
+.ds-ok{background:#e3f4ec;color:var(--good)} .ds-teil{background:#fff1d6;color:#a35a00}
+.ds-fehlt{background:#fde7e5;color:var(--red-d)} .ds-heute{background:var(--blau-soft);color:var(--blau)}
+.ds-kommend{background:var(--st-track);color:var(--muted)}
+.ds-hint{font-size:11.5px;color:var(--muted);margin-top:2px}
+.ds-legende{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:4px 0 10px}
+.ds-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ds-scroll .ds-tbl{min-width:640px}
+@media print{.ds-scroll{overflow:visible}.ds-scroll .ds-tbl{min-width:0}}
 @media(max-width:640px){.st-kpis{grid-template-columns:1fr 1fr}.st-kpi:nth-child(3){border-left:0;padding-left:0}.st-grid{grid-template-columns:1fr}.st-paper{padding:16px}}
 @media print{
   @page{size:A4;margin:12mm}
@@ -506,6 +527,16 @@ const FIS_WC_2627 = [
   { ort: "WM Montafon",       disziplin: "PGS", datum: "2027-03-07" },
   { ort: "WM Montafon",       disziplin: "PSL", datum: "2027-03-09" },
   { ort: "Winterberg",        disziplin: "PSL", datum: "2027-03-20" },
+];
+
+/* Team-Qualis 2026/27 (Mixed Team Parallel). Werden vom Live-/PDF-Abruf als
+   eigenes Event "<Ort> Team" angelegt. Montafon: keine Team-Quali publiziert.
+   (Ergänzung Michael/Claude, 04.12.2026) */
+const FIS_TEAM_2627 = [
+  { ort: "Snow Ruyi",   disziplin: "PGS", datum: "2026-11-29" },
+  { ort: "Bad Gastein", disziplin: "PSL", datum: "2027-01-27" },
+  { ort: "WM Montafon", disziplin: "PAR", datum: "2027-03-10", ohneQuali: true },
+  { ort: "Winterberg",  disziplin: "PSL", datum: "2027-03-21" },
 ];
 
 /* ---------- State aus dem eingebetteten JSON ---------- */
@@ -1327,6 +1358,7 @@ function openMenu() {
     s.appendChild(el("h3", { html: ICONS.edit + "Command Center" }));
     list.appendChild(mk(ICONS.plus, "Neues Event", () => openEventForm(null)));
     list.appendChild(mk(ICONS.plus, "Saisonkalender abgleichen", syncSeasonCalendar));
+    list.appendChild(mk(ICONS.chart, "Datenstand (was ist geladen?)", openDatenstand));
     list.appendChild(mk(ICONS.chart, "Nutzungsstatistik", openStats));
     if (currentEvent()) {
       list.appendChild(mk(ICONS.edit, "Event bearbeiten", () => openEventForm(currentEvent())));
@@ -1554,6 +1586,137 @@ function statsVorgaben() {
   out.push({ label: "Letzte 7 Tage", von: stPlus(heute, -6), bis: heute });
   out.push({ label: "Saison 2026/27", von: "2026-11-01", bis: heute });
   return out;
+}
+
+/* ===================== DATENSTAND (nur Command Center) =====================
+   Übersicht pro Wettkampf: was ist in der App geladen, was fehlt noch.
+   Liest nur den aktuellen App-Stand (Firebase), schreibt nichts.
+   (Ergänzung Michael/Claude, 04.12.2026) */
+const DS_SOLL = { frauen: 5, maenner: 8 };   // wie in der Auswertung: Frauen Top 5, Männer Top 8
+const DS_G = { frauen: "Frauen", maenner: "Männer" };
+
+function dsFindeEvent(r, team) {
+  const evs = state.events.filter(e => e && e.id);
+  const basis = r.ort.replace(/\s*\(.*\)\s*/, "").toLowerCase();
+  return evs.find(e => e.id === "auto-" + r.datum)
+      || evs.find(e => e.datum === r.datum && String(e.ort || "").toLowerCase().includes(basis) && (/team/i.test(e.ort) === !!team))
+      || null;
+}
+function dsZelle(ev, runId, g) {
+  const run = ev && (ev.runs || []).find(x => x && x.id === runId);
+  const n = k => run && run[g] && Array.isArray(run[g][k]) ? run[g][k].filter(e => e && e.zeit != null && !isNaN(e.zeit)).length : 0;
+  return { blau: n("blau"), rot: n("rot"), soll: DS_SOLL[g] };
+}
+function dsZelleHtml(z) {
+  if (!z) return el("td", { class: "ds-c leer" }, "–");
+  const voll = z.blau >= z.soll && z.rot >= z.soll, leer = !z.blau && !z.rot;
+  return el("td", { class: "ds-c" + (leer ? " leer" : voll ? "" : " teil"), html: leer ? "0 / 0"
+    : `<span class="b">${z.blau}</span> / <span class="r">${z.rot}</span>` });
+}
+function dsZeile(r, team, heute) {
+  const ev = dsFindeEvent(r, team);
+  const laeufe = team ? [["q1", "Team"]] : [["q1", "Q1"], ["q2", "Q2"]];
+  const zellen = {};
+  for (const [id] of laeufe) for (const g of ["frauen", "maenner"]) zellen[id + g] = ev ? dsZelle(ev, id, g) : { blau: 0, rot: 0, soll: DS_SOLL[g] };
+  const alle = Object.entries(zellen);
+  const total = alle.reduce((s, [, z]) => s + z.blau + z.rot, 0);
+  const fehlt = [];
+  for (const [id, lbl] of laeufe) for (const g of ["frauen", "maenner"]) {
+    const z = zellen[id + g];
+    for (const [k, kl] of [["blau", "Blau"], ["rot", "Rot"]])
+      if (!z[k]) fehlt.push(`${lbl} ${DS_G[g]} ${kl} fehlt`);
+      else if (z[k] < z.soll) fehlt.push(`${lbl} ${DS_G[g]} ${kl} nur ${z[k]}`);
+  }
+  let status, cls, hint = "";
+  if (r.ohneQuali) { status = "Nur Mitschnitt"; cls = "ds-kommend"; hint = "FIS publiziert keine Team-Quali – keine Blau/Rot-Daten."; }
+  else if (r.datum > heute) {
+    status = "Kommend"; cls = "ds-kommend";
+    hint = ev ? "Event angelegt – Zeiten kommen am Renntag automatisch." : "Event wird am Renntag automatisch angelegt.";
+  } else if (r.datum === heute) {
+    status = total ? "Heute · läuft" : "Heute"; cls = "ds-heute";
+    hint = total ? (fehlt.length ? "Noch offen: " + fehlt.join(", ") : "Alles da.") : "Noch keine Zeiten – Live-Abruf aktiv.";
+  } else if (!total) {
+    status = "Fehlt"; cls = "ds-fehlt";
+    hint = ev ? "Keine Zeiten geladen – manuell nachtragen (Plan B) oder Live-Journal prüfen." : "Kein Event in der App – manuell anlegen (Plan B).";
+  } else if (fehlt.length) { status = "Teilweise"; cls = "ds-teil"; hint = fehlt.join(", "); }
+  else { status = "Komplett"; cls = "ds-ok"; }
+  const quelle = ev ? (ev.auto ? "automatisch" : "manuell") : "";
+  const tr = el("tr", ev ? { class: "klick", title: "Event öffnen", onclick: () => { ui.currentEventId = ev.id; ui.eventGewaehlt = true; ui.runId = (ev.runs && ev.runs[0] && ev.runs[0].id) || "q1"; const page = $("#statsPage"); page.hidden = true; page.innerHTML = ""; render(); } } : null,
+    el("td", { class: "dt" }, fmtDatum(r.datum)),
+    el("td", null, el("div", { class: "rn" }, r.ort.replace(/\s*\(TBC\)/, "") + (team ? " Team" : "") + " · " + r.disziplin),
+      quelle ? el("div", { class: "ds-hint" }, "Quelle: " + quelle) : null),
+    el("td", null, el("span", { class: "ds-badge " + cls }, status), hint ? el("div", { class: "ds-hint" }, hint) : null));
+  const zukunftLeer = r.datum > heute && !total;
+  for (const [id] of laeufe) for (const g of ["frauen", "maenner"]) tr.appendChild(r.ohneQuali || zukunftLeer ? el("td", { class: "ds-c leer" }, "–") : dsZelleHtml(zellen[id + g]));
+  if (team) { tr.appendChild(el("td", { class: "ds-c leer" }, "")); tr.appendChild(el("td", { class: "ds-c leer" }, "")); }
+  return { tr, cls, ev };
+}
+function dsTabelle(titel, rennen, team, heute, zaehler) {
+  const sec = el("div", { class: "st-sec" }, el("h3", null, titel, el("span", { class: "r" }, rennen.length + " Rennen")));
+  const head = team
+    ? ["Datum", "Rennen", "Status", "Team Frauen", "Team Männer", "", ""]
+    : ["Datum", "Rennen", "Status", "Q1 Frauen", "Q1 Männer", "Q2 Frauen", "Q2 Männer"];
+  const tbl = el("table", { class: "ds-tbl" }, el("tr", null, ...head.map(h => el("th", null, h))));
+  const genutzt = [];
+  for (const r of rennen) { const z = dsZeile(r, team, heute); tbl.appendChild(z.tr); zaehler[z.cls] = (zaehler[z.cls] || 0) + 1; if (z.ev) genutzt.push(z.ev.id); }
+  sec.appendChild(el("div", { class: "ds-scroll" }, tbl));
+  return { sec, genutzt };
+}
+function openDatenstand() {
+  const page = $("#statsPage");
+  page.innerHTML = "";
+  const doc = el("div", { class: "st-doc" });
+  const zeichne = () => {
+    doc.innerHTML = "";
+    const heute = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+    const zaehler = {};
+    const paper = el("div", { class: "st-paper" });
+    paper.appendChild(el("div", { class: "st-kicker" }, "SBA Laufkalkulation · Command Center"));
+    paper.appendChild(el("div", { class: "st-title" }, "Datenstand Saison 2026/27"));
+    paper.appendChild(el("div", { class: "st-sub" }, "Was ist pro Wettkampf in der App geladen und was fehlt noch · Stand " +
+      new Date().toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) +
+      (state.updatedAt ? " · letzte Speicherung " + new Date(state.updatedAt).toLocaleString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "")));
+    const kpis = el("div", { class: "st-kpis" });
+    paper.appendChild(kpis);
+    paper.appendChild(el("div", { class: "ds-legende", html:
+      `Zellen: Anzahl Zeiten <span style="color:var(--blau);font-weight:700">Blau</span> / <span style="color:var(--rot);font-weight:700">Rot</span> · Soll pro Kurs: Frauen ${DS_SOLL.frauen}, Männer ${DS_SOLL.maenner} · Zeile antippen öffnet das Event` }));
+    const einzel = dsTabelle("Weltcup · Einzel-Quali", FIS_WC_2627, false, heute, zaehler);
+    const team = dsTabelle("Weltcup · Team-Quali", FIS_TEAM_2627, true, heute, zaehler);
+    paper.appendChild(einzel.sec);
+    paper.appendChild(team.sec);
+    // Events ausserhalb des Saisonkalenders (Archiv 2025/26, manuell angelegt)
+    const genutzt = new Set([...einzel.genutzt, ...team.genutzt]);
+    const rest = state.events.filter(e => e && e.id && !genutzt.has(e.id)).sort((a, b) => (b.datum || "").localeCompare(a.datum || ""));
+    if (rest.length) {
+      const sec = el("div", { class: "st-sec" }, el("h3", null, "Weitere Events (Archiv, manuell)", el("span", { class: "r" }, rest.length + " Events")));
+      const tbl = el("table", { class: "ds-tbl" }, el("tr", null, ...["Datum", "Event", "Läufe", "Zeiten total"].map(h => el("th", null, h))));
+      for (const ev of rest) {
+        let n = 0;
+        for (const run of ev.runs || []) for (const g of ["frauen", "maenner"]) for (const k of ["blau", "rot"]) n += run && run[g] && Array.isArray(run[g][k]) ? run[g][k].filter(e => e && e.zeit != null).length : 0;
+        tbl.appendChild(el("tr", { class: "klick", onclick: () => { ui.currentEventId = ev.id; ui.eventGewaehlt = true; ui.runId = (ev.runs && ev.runs[0] && ev.runs[0].id) || "q1"; page.hidden = true; page.innerHTML = ""; render(); } },
+          el("td", { class: "dt" }, fmtDatum(ev.datum)), el("td", { class: "rn" }, ev.ort + " " + ev.disziplin),
+          el("td", null, (ev.runs || []).map(r => r && r.label).filter(Boolean).join(", ")), el("td", { class: "ds-c" }, String(n))));
+      }
+      sec.appendChild(el("div", { class: "ds-scroll" }, tbl));
+      paper.appendChild(sec);
+    }
+    const kpi = (l, v, s, art) => el("div", { class: "st-kpi" }, el("div", { class: "l" }, l), el("div", { class: "v" + (art === "gut" ? " good" : ""), style: art === "neutral" ? "color:var(--ink2)" : null }, String(v)), el("div", { class: "s" }, s));
+    kpis.appendChild(kpi("Komplett", zaehler["ds-ok"] || 0, "alle Läufe und Kurse", "gut"));
+    kpis.appendChild(kpi("Teilweise", zaehler["ds-teil"] || 0, "einzelne Kurse fehlen"));
+    kpis.appendChild(kpi("Fehlt", zaehler["ds-fehlt"] || 0, "vorbei, keine Zeiten"));
+    kpis.appendChild(kpi("Kommend", (zaehler["ds-kommend"] || 0) + (zaehler["ds-heute"] || 0), "inkl. heute", "neutral"));
+    paper.appendChild(el("div", { class: "st-foot" }, "Zeigt den Stand in der App (Firebase). Technisches Journal des automatischen Abrufs: sba-live-abruf.netlify.app/.netlify/functions/testlog"));
+    doc.appendChild(paper);
+  };
+  page.appendChild(el("div", { class: "st-bar" },
+    el("h2", null, "Datenstand"),
+    el("button", { onclick: zeichne }, "Aktualisieren"),
+    el("button", { onclick: () => window.open("https://sba-live-abruf.netlify.app/.netlify/functions/testlog", "_blank", "noopener") }, "Live-Journal"),
+    el("button", { onclick: () => window.print() }, "Als PDF"),
+    el("button", { onclick: () => { page.hidden = true; page.innerHTML = ""; } }, "Schliessen")));
+  page.appendChild(doc);
+  page.hidden = false;
+  zeichne();
 }
 
 function openStats() {
