@@ -515,7 +515,8 @@ table.ptab tr:last-child td{border-bottom:none}
    Fallback/Demo: eingebetteter Startzustand im <script id="appstate">-Block.
    ============================================================ */
 
-const HASH_CC = "8e99bbb072acdcbeba3c9fbb8b53a4b6fe214feebc7a2e67363e16a2246803e0";
+/* Command-Center-Login nur über Firebase (auf dem Server geprüft). Kein
+   Passwort-Hash im Code (Ergänzung Michael/Claude, 15.12.2026, Sicherheit). */
 const HASH_COACH = "bdb96c78ed976eaca8de486b75f5f204e70c6a34089a1a196b1798f5b10fdeef";
 const ROLE_KEY = "sba-app-role";
 const GENDER_LABEL = { frauen: "Frauen", maenner: "Männer" };
@@ -625,6 +626,14 @@ async function initFirebase() {
       signIn: pw => authM.signInWithEmailAndPassword(auth, CC_EMAIL, pw),
       signOut: () => authM.signOut(auth),
       idToken: () => auth.currentUser ? auth.currentUser.getIdToken() : Promise.reject(new Error("nicht angemeldet")),
+      // Passwort des Command Centers ändern (Ergänzung 15.12.2026): erst mit dem
+      // aktuellen Passwort neu anmelden (verlangt Firebase), dann ändern.
+      changePassword: async (altPw, neuPw) => {
+        const u = auth.currentUser;
+        if (!u) throw new Error("nicht angemeldet");
+        await authM.reauthenticateWithCredential(u, authM.EmailAuthProvider.credential(CC_EMAIL, altPw));
+        await authM.updatePassword(u, neuPw);
+      },
     };
     dbM.onValue(dbM.ref(db, ".info/connected"), s => { connected = !!s.val(); updateStatus(); });
     authM.onAuthStateChanged(auth, user => { if (user && !ui.role) setRole("cc"); });
@@ -900,7 +909,7 @@ async function handleLogin(ev) {
     $("#loginErr").textContent = "";
     try { await FB.signIn(pw); setRole("cc"); return; }
     catch (e) { /* falsches Passwort → Fehlermeldung unten */ }
-  } else if (hash === HASH_CC) { setRole("cc"); return; }   // Demo-Modus ohne Firebase
+  }   // ohne Firebase (Demo) gibt es kein Command Center
   {
     $("#loginErr").textContent = "Passwort stimmt nicht — bitte nochmals versuchen.";
     const card = $("#loginCard");
@@ -1384,6 +1393,7 @@ function openMenu() {
     }
     list.appendChild(el("div", { class: "menu-sep" }));
     list.appendChild(mk(ICONS.send, "Jetzt speichern", () => { dirty = true; tryPush(); }));
+    if (FB && FB.changePassword) list.appendChild(mk(ICONS.edit, "Passwort ändern", openPasswortForm));
   } else {
     s.appendChild(el("h3", { html: ICONS.edit + "Coaches" }));
   }
@@ -1392,6 +1402,53 @@ function openMenu() {
   s.appendChild(list);
   openOverlay("#menuOverlay");
 }
+/* Command-Center-Passwort ändern (Ergänzung Michael/Claude, 15.12.2026).
+   Das Passwort geht direkt an Firebase, wird nirgends gespeichert. Danach
+   muss das gleiche Passwort in Netlify (CC_PASSWORD) eingetragen werden,
+   sonst kann der automatische Abruf nicht mehr in die App schreiben. */
+function openPasswortForm() {
+  const s = $("#eventSheet");
+  s.innerHTML = "";
+  s.appendChild(el("h3", { html: ICONS.edit + "Command-Center-Passwort ändern" }));
+  const fAlt = el("input", { type: "password", autocomplete: "current-password" });
+  const fNeu = el("input", { type: "password", autocomplete: "new-password" });
+  const fWdh = el("input", { type: "password", autocomplete: "new-password" });
+  const info = el("div", { class: "ds-hint", style: "margin:-4px 0 12px" },
+    "Mindestens 14 Zeichen, z. B. ein Satz aus vier bis fünf Wörtern. Nicht im Chat, in Mails oder Anleitungen notieren.");
+  const fehler = el("div", { class: "ds-hint", style: "color:var(--red);min-height:16px;margin-bottom:8px" }, "");
+  s.appendChild(el("div", { class: "field" }, el("label", null, "Aktuelles Passwort"), fAlt));
+  s.appendChild(el("div", { class: "field" }, el("label", null, "Neues Passwort"), fNeu));
+  s.appendChild(el("div", { class: "field" }, el("label", null, "Neues Passwort wiederholen"), fWdh));
+  s.appendChild(info);
+  s.appendChild(fehler);
+  const ok = el("button", { class: "btn primary", onclick: async () => {
+    fehler.textContent = "";
+    if (fNeu.value.length < 14) { fehler.textContent = "Das neue Passwort ist zu kurz (mindestens 14 Zeichen)."; return; }
+    if (fNeu.value !== fWdh.value) { fehler.textContent = "Die beiden neuen Passwörter stimmen nicht überein."; return; }
+    if (fNeu.value === fAlt.value) { fehler.textContent = "Das neue Passwort muss sich vom aktuellen unterscheiden."; return; }
+    ok.disabled = true; ok.textContent = "Ändere …";
+    try {
+      await FB.changePassword(fAlt.value, fNeu.value);
+      fAlt.value = fNeu.value = fWdh.value = "";
+      s.innerHTML = "";
+      s.appendChild(el("h3", { html: ICONS.edit + "Passwort geändert" }));
+      s.appendChild(el("div", { class: "ds-hint", style: "font-size:13.5px;color:var(--ink2);line-height:1.5" },
+        "Wichtig, jetzt sofort: In Netlify (Projekt sba-live-abruf → Site configuration → Environment variables) den Wert von CC_PASSWORD auf das neue Passwort setzen und danach «Trigger deploy → Deploy project». Sonst kann der automatische Abruf nicht mehr in die App schreiben."));
+      s.appendChild(el("div", { class: "btnrow" }, el("button", { class: "btn primary", onclick: closeOverlays }, "Verstanden")));
+    } catch (e) {
+      const c = String(e && e.code || "");
+      fehler.textContent = /wrong-password|invalid-credential/.test(c) ? "Das aktuelle Passwort stimmt nicht."
+        : /weak-password/.test(c) ? "Firebase lehnt das neue Passwort als zu schwach ab."
+        : /too-many-requests/.test(c) ? "Zu viele Versuche – bitte später nochmals."
+        : "Ändern fehlgeschlagen (" + (c || e.message) + ").";
+      ok.disabled = false; ok.textContent = "Passwort ändern";
+    }
+  } }, "Passwort ändern");
+  s.appendChild(el("div", { class: "btnrow" }, el("button", { class: "btn", onclick: closeOverlays }, "Abbrechen"), ok));
+  openOverlay("#eventOverlay");
+  setTimeout(() => fAlt.focus(), 50);
+}
+
 function openEventForm(ev) {
   const s = $("#eventSheet");
   s.innerHTML = "";

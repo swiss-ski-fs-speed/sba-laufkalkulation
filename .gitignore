@@ -1,0 +1,4 @@
+# Lokale Ablage für Claude-Ergebnisse (Anleitungen, Vorschauen) – nicht veröffentlichen
+Claude outputs/
+# Abhängigkeiten
+node_modules/
