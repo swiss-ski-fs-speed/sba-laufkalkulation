@@ -25,7 +25,13 @@ exports.handler = async (event) => {
       const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + key, { method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email: process.env.CC_EMAIL || "command-center@sba.app", password: process.env.CC_PASSWORD, returnSecureToken: true }) });
-      return { statusCode: 200, headers, body: JSON.stringify({ version: VERSION, login: r.ok, zeit: new Date().toISOString(), grund: r.ok ? undefined : "Firebase lehnt CC_PASSWORD ab (HTTP " + r.status + ")" }) };
+      // Fehlercode von Firebase (z. B. INVALID_LOGIN_CREDENTIALS, TOO_MANY_ATTEMPTS_TRY_LATER) – enthält kein Passwort
+      let code = ""; if (!r.ok) { try { code = ((await r.json()).error || {}).message || ""; } catch (e) { /* egal */ } }
+      const pw = process.env.CC_PASSWORD;
+      return { statusCode: 200, headers, body: JSON.stringify({ version: VERSION, login: r.ok, zeit: new Date().toISOString(),
+        grund: r.ok ? undefined : "Firebase lehnt CC_PASSWORD ab (HTTP " + r.status + (code ? ", " + code : "") + ")",
+        // nur Form, nie Inhalt: Länge und ob Leerzeichen am Rand stehen
+        form: r.ok ? undefined : { laenge: pw.length, leerzeichenAmRand: pw !== pw.trim() } }) };
     }
     // Nach "Jetzt prüfen" das frische Ergebnis direkt zurückgeben (Blob-Lesen ist
     // nur "eventual consistent" – strong consistency ist hier nicht verfügbar)
