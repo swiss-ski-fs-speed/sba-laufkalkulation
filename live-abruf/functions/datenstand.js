@@ -17,6 +17,16 @@ exports.handler = async (event) => {
   try {
     if (event && event.blobs) connectLambda(event);
     const q = event.queryStringParameters || {};
+    // ?logincheck=1: meldet sich mit CC_PASSWORD bei Firebase an (schreibt nichts)
+    // und sagt nur ok/nicht ok – zur Kontrolle nach einem Passwortwechsel (15.12.2026)
+    if (q.logincheck) {
+      const key = process.env.FB_API_KEY || "AIzaSyBXZYpxJZgblLr_aBGTo7czWe_IE-giSr4";
+      if (!process.env.CC_PASSWORD) return { statusCode: 200, headers, body: JSON.stringify({ version: VERSION, login: false, grund: "CC_PASSWORD fehlt" }) };
+      const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + key, { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: process.env.CC_EMAIL || "command-center@sba.app", password: process.env.CC_PASSWORD, returnSecureToken: true }) });
+      return { statusCode: 200, headers, body: JSON.stringify({ version: VERSION, login: r.ok, zeit: new Date().toISOString(), grund: r.ok ? undefined : "Firebase lehnt CC_PASSWORD ab (HTTP " + r.status + ")" }) };
+    }
     // Nach "Jetzt prüfen" das frische Ergebnis direkt zurückgeben (Blob-Lesen ist
     // nur "eventual consistent" – strong consistency ist hier nicht verfügbar)
     const frisch = q.pruefen ? await require("./vorbereitung.js")._pruefen(event, String(q.pruefen).replace(/[^0-9-]/g, "")) : null;
