@@ -172,6 +172,9 @@ function finalLaeufe(d) {
       else if (gueltig(seiten[0]) !== gueltig(seiten[1])) sieger = gueltig(seiten[0]) ? 0 : 1;
       const lauf = { phase: ph, runde: RUNDE[ph] || ph, sieger: null, rueckstand: null };
       for (const s of seiten) if (s.kurs) lauf[s.kurs] = { id: s.id, name: s.name, nation: s.nation, seed: s.seed };
+      // Kurswahl (Ergänzung Michael/Claude, 19.12.2026): die besser Gesetzte wählt den Kurs
+      const sd = seiten.map(x => Number(x.seed));
+      if (seiten[0].kurs && seiten[1].kurs && isFinite(sd[0]) && isFinite(sd[1]) && sd[0] !== sd[1]) lauf.wahl = seiten[sd[0] < sd[1] ? 0 : 1].kurs;
       if (sieger != null && seiten[sieger].kurs) {
         lauf.sieger = seiten[sieger].kurs;
         const v = seiten[1 - sieger]; lauf.rueckstand = gueltig(v) ? r2(v.gap / 1000) : null;
@@ -205,12 +208,22 @@ function schlussraenge(laeufe) {
   }
   return rang;
 }
+/**
+ * Kurswahl der Gesetzten: wie oft Blau gewählt wurde und wie oft die Gesetzten
+ * auf dem gewählten Kurs gewannen – getrennt nach Blau und Rot. Nur wenn beide
+ * Kurse gewählt wurden, lassen sich Kurs- und Favoritenvorteil auseinanderhalten.
+ */
+function kurswahl(laeufe) {
+  const L = laeufe.filter(x => x.sieger && x.wahl);
+  const z = k => { const m = L.filter(x => x.wahl === k); return { n: m.length, siege: m.filter(x => x.sieger === k).length }; };
+  return { n: L.length, blau: z("blau"), rot: z("rot") };
+}
 function finalAuswertung(laeufe) {
   const mitSieger = laeufe.filter(L => L.sieger);
   const blau = mitSieger.filter(L => L.sieger === "blau").length;
   const besser = mitSieger.filter(L => L.besserGesetztGewinnt).length;
   const proRunde = {};
-  for (const L of mitSieger) { const r = proRunde[L.runde] || (proRunde[L.runde] = { laeufe: 0, blau: 0, besser: 0 }); r.laeufe++; if (L.sieger === "blau") r.blau++; if (L.besserGesetztGewinnt) r.besser++; }
+  for (const L of mitSieger) { const r = proRunde[L.runde] || (proRunde[L.runde] = { laeufe: 0, blau: 0, besser: 0, wahlBlau: 0 }); r.laeufe++; if (L.sieger === "blau") r.blau++; if (L.besserGesetztGewinnt) r.besser++; if (L.wahl === "blau") r.wahlBlau++; }
   const rang = schlussraenge(laeufe), teilnehmer = new Map();
   for (const L of laeufe) for (const k of ["blau", "rot"]) if (L[k]) {
     const t = teilnehmer.get(L[k].id) || { id: L[k].id, name: L[k].name, nation: L[k].nation, seed: L[k].seed, siegeBlau: 0, siegeRot: 0, niederlagen: 0 };
@@ -218,7 +231,7 @@ function finalAuswertung(laeufe) {
     teilnehmer.set(L[k].id, t);
   }
   const quFi = [...teilnehmer.values()].map(t => ({ ...t, rang: rang.get(t.id) || null })).sort((a, b) => a.seed - b.seed);
-  return { laeufe: mitSieger.length, siegeBlau: blau, siegeRot: mitSieger.length - blau, besserGesetzt: besser, proRunde, quFi };
+  return { laeufe: mitSieger.length, siegeBlau: blau, siegeRot: mitSieger.length - blau, besserGesetzt: besser, proRunde, quFi, wahl: kurswahl(laeufe) };
 }
 
 /** Komplette Analyse eines Geschlechts */
@@ -269,9 +282,10 @@ function finalsLive(laeufe, meldung) {
     siegeRot: fertig.filter(L => L.sieger === "rot").length,
     besserGesetzt: fertig.filter(L => L.besserGesetztGewinnt).length,
     vorsprungBlau: vorsprung("blau"), vorsprungRot: vorsprung("rot"),
+    wahl: kurswahl(fertig),
     proRunde,
     letzte: fertig.slice(-8).reverse().map(L => ({ r: L.runde, b: kurz(L.blau), o: kurz(L.rot), w: L.sieger, g: L.rueckstand })),
   };
 }
 
-module.exports = { finalsLive, qualiFeld, kursVergleich, verlauf, finalLaeufe, finalAuswertung, schlussraenge, analysiere, ols };
+module.exports = { kurswahl, finalsLive, qualiFeld, kursVergleich, verlauf, finalLaeufe, finalAuswertung, schlussraenge, analysiere, ols };

@@ -228,9 +228,12 @@ function upsertTeam(state, meta, entries) {
   for (const g of ["frauen", "maenner"]) {
     run[g] = run[g] || {};
     for (const k of ["blau", "rot"]) {
-      const z = entries.filter(e => e.gender === g && e.kurs === k).sort((a, b) => a.zeit - b.zeit).slice(0, 8)
+      const alle = entries.filter(e => e.gender === g && e.kurs === k).sort((a, b) => a.zeit - b.zeit)
         .map(e => ({ name: e.name, zeit: e.zeit }));
+      const z = alle.slice(0, 8);
       if (z.length) run[g][k] = z;
+      // Ganzes Feld für den Tiefen-Regler (Ergänzung Michael/Claude, 19.12.2026)
+      if (alle.length) { run[g].feld = run[g].feld || {}; run[g].feld[k] = alle; }
     }
   }
   return { v: 1, events, updatedAt: new Date().toISOString() };
@@ -298,6 +301,10 @@ function upsert(state, evMeta, entries) {
           .sort((a, b) => a.zeit - b.zeit).slice(0, 8)
           .map(e => ({ name: e.name, zeit: e.zeit }));
         if (zeiten.length) run[g][k] = zeiten;
+        // Ganzes Feld für den Tiefen-Regler (Ergänzung Michael/Claude, 19.12.2026)
+        const feld = entries.filter(e => e.run === runId && e.gender === g && e.kurs === k)
+          .sort((a, b) => a.zeit - b.zeit).map(e => ({ name: e.name, zeit: e.zeit }));
+        if (feld.length) { run[g].feld = run[g].feld || {}; run[g].feld[k] = feld; }
       }
     }
   }

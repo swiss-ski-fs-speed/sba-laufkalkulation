@@ -113,4 +113,5 @@ if (process.argv.includes("--selftest-analyse")) {
   pruef("Final: Dalmasso 1, Dekker 2, Nadyrshina 3, Jang 4", rang("DALMASSO") === "1" && rang("DEKKER") === "2" && rang("NADYRSHINA") === "3" && rang("JANG") === "4");
   pruef("Final: Bätschi (Quali 4) out in 1/8 gegen Jang (13)", rang("BAETSCHI") === "9–16");
   pruef("Final: Siege Blau + Rot = Läufe", r.final.siegeBlau + r.final.siegeRot === 16);
+  pruef("Final: Kurswahl gezählt", r.final.wahl.n === 16 && r.final.wahl.blau.siege + r.final.wahl.rot.siege === r.final.besserGesetzt);
 }

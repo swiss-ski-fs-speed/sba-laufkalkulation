@@ -72,4 +72,6 @@ if (process.argv.includes("--selftest-finals")) {
   pruef("abgeschlossen erkannt", z.fertig === true);
   pruef("letzter Lauf = Final, Siegerin Dalmasso (Rot)", z.letzte[0].r === "Final" && z.letzte[0].w === "rot" && z.letzte[0].o.n === "DALMASSO");
   pruef("Vorsprung pro Kurs berechnet", z.vorsprungBlau > 0 && z.vorsprungRot > 0);
+  pruef("Kurswahl: alle 16 Läufe, Blau + Rot = 16", z.wahl.n === 16 && z.wahl.blau.n + z.wahl.rot.n === 16);
+  pruef("Kurswahl: Siege der Wählenden = Favoritensiege", z.wahl.blau.siege + z.wahl.rot.siege === z.besserGesetzt);
 }

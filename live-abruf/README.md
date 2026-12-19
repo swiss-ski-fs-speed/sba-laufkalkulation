@@ -171,3 +171,14 @@ schreibt nie in die App, Ergebnis im Journal.
   Teil, nur bei Änderungen, nur Auto-Events): Siege pro Kurs gesamt und pro Runde, typischer
   Vorsprung der Sieger (Median), Favoritensiege, letzte 8 Läufe. App: Karte «Finals live»
   (oben am Renntag, danach unten). Test: `node functions/finals.js --selftest-finals`.
+
+### Kurswahl und fairer Kursvergleich (Ergänzung Michael/Claude, 19.12.2026)
+- `lib/analyse.js`: Jeder K.-o.-Lauf bekommt `wahl` (Kurs der besser Gesetzten, die den Kurs wählt). `kurswahl()` zählt die Wahl pro Kurs und die Siege der Wählenden auf ihrem Kurs. Enthalten in `finalsLive` (Firebase `ev.finals`) und in `finalAuswertung` (`final.wahl`).
+- App: Finals-Live-Karte und Analyse zeigen die Kurswahl. Wählen alle denselben Kurs, steht dort, dass Kurs- und Favoritenvorteil nicht trennbar sind. Saisonanalyse: Spalten «Wahl Gesetzte B/R» und «Wahl = schnellerer Kurs?» (nur bei gesichertem Quali-Unterschied).
+- App: Karte «Fairer Kursvergleich» (laufbereinigter Paarvergleich ganzes Feld) erscheint nach Q2 über den Laufkarten. Unter jeder Laufkarte der Hinweis, dass pro Lauf verschiedene Fahrer:innen verglichen werden.
+- Ältere Analysen bekommen `wahl` erst nach Neuberechnung (`analysen?neu=<datum>`).
+
+### Tiefen-Regler Top 8 ↔ ganzes Feld (Ergänzung Michael/Claude, 19.12.2026, sba-v16)
+- `poller.js` und `pdf-poller.js` schreiben zusätzlich zu den Top 8 (`run[g].blau/.rot`, unverändert) das ganze Feld nach `run[g].feld.blau/.rot`.
+- App: Regler über den Laufkarten (Coach und CC-Analyse). Standard Top 8, wählbar von 3 bis zum ganzen Feld. Beim Wechsel des Rennens zurück auf Top 8. Die Eingabelisten im CC bleiben Top 8.
+- Nur für Rennen ab diesem Deploy (ältere Events haben kein `feld`, dann ist der Regler ausgeblendet).

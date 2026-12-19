@@ -41,7 +41,7 @@ const FB = {
 };
 
 // Code-Stand, sichtbar im Testlauf-Journal (Ergänzung Michael/Claude)
-const VERSION = "2026-12-04 sba-v15";
+const VERSION = "2026-12-19 sba-v16";
 
 // Renntage (ein Eintrag pro Quali-Tag, mit FIS-Codex der Quali-Rennen) aus
 // lib/kalender.js – gemeinsam mit dem PDF-Abruf (Ergänzung Michael/Claude).
@@ -408,6 +408,11 @@ function upsert(state, evMeta, entries) {
           .slice(0, 8) // wie im Excel: max. Top 8
           .map(e => ({ name: e.name, zeit: e.zeit }));
         if (zeiten.length) run[g][k] = zeiten; // nie mit leer überschreiben
+        // Ganzes Feld zusätzlich (Ergänzung Michael/Claude, 19.12.2026): für den
+        // Tiefen-Regler der App. Top 8 in run[g][k] bleibt der Standard.
+        const feld = entries.filter(e => e.run === runId && e.gender === g && e.kurs === k)
+          .sort((a, b) => a.zeit - b.zeit).map(e => ({ name: e.name, zeit: e.zeit }));
+        if (feld.length) { run[g].feld = run[g].feld || {}; run[g].feld[k] = feld; }
       }
     }
   }
@@ -481,7 +486,7 @@ function journalFeed(j, feed, e) {
 // Handler
 // ---------------------------------------------------------------------------
 exports.VERSION = VERSION;
-exports._test = { phpUnserialize, decodeFeed, ladeFeed, LIVE_HOST };   // für Tests
+exports._test = { phpUnserialize, decodeFeed, ladeFeed, LIVE_HOST, upsert };   // für Tests
 // Kurs-Abgleich (Ergänzung Michael/Claude, 25.10.2026): Pro Quali-Rennen und
 // Lauf wird die Kursfarbe aus dem Live-Feed mit der offiziellen Startliste
 // verglichen (der PDF-Abruf legt sie als "startliste-<codex>" ab). Freigegeben

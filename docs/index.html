@@ -431,6 +431,18 @@ table.ptab tr:last-child td{border-bottom:none}
 .fl-gross{font-size:20px;font-weight:900;margin:4px 0 2px} .fl-gross.blau{color:var(--blau)} .fl-gross.rot{color:var(--rot)}
 .fl-hinweis{font-size:13px;font-weight:700;color:var(--ink);margin-bottom:6px}
 .fl-txt{font-size:12.5px;color:var(--ink2);line-height:1.5}
+/* Kurswahl, fairer Kursvergleich, Hinweis Einzellauf (Ergänzung Michael/Claude, 19.12.2026) */
+.fl-wahl{font-size:12.5px;color:var(--ink2);line-height:1.5;margin-top:4px;padding:6px 8px;background:var(--bg,#f3f5f9);border-radius:8px}
+.kf-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:12px 16px;margin-bottom:12px;border-left:5px solid var(--ink2)}
+.kf-card.blau{border-left-color:var(--blau)} .kf-card.rot{border-left-color:var(--rot)}
+.kf-card .k{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.kf-card .t{font-size:12px;color:var(--muted);line-height:1.45;margin-top:4px}
+.tf-regler{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:12px}
+.tf-kopf{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--ink2)}
+.tf-kopf b{color:var(--ink)}
+.tf-reset{margin-left:auto;border:0;background:none;color:var(--blau);font-size:12px;font-weight:700;cursor:pointer;padding:0}
+.tf-regler input[type=range]{width:100%;margin-top:6px;accent-color:var(--ink2)}
+.el-hinweis{font-size:11.5px;color:var(--muted);line-height:1.4;margin:6px 2px 0}
 .fl-lauf{display:grid;grid-template-columns:86px 1fr 1fr 54px;gap:6px;font-size:12.5px;padding:4px 0;border-top:1px solid var(--line);align-items:center}
 .fl-lauf .w{font-weight:800} .fl-lauf .sui{background:#fdecec;border-radius:4px;padding:0 3px}
 .fl-lauf .rd{color:var(--muted);font-size:11.5px}
@@ -591,7 +603,7 @@ try {
   if (parsed && parsed.events) state = parsed;
 } catch (e) { /* leerer Start */ }
 
-const ui = { role: null, currentEventId: null, gender: "frauen", runId: "q1", entryMode: "zeit" };
+const ui = { role: null, currentEventId: null, gender: "frauen", runId: "q1", entryMode: "zeit", tiefe: 8 };
 
 /* ============================================================
    FIREBASE-KONFIGURATION — HIER EINSETZEN
@@ -808,9 +820,48 @@ function computeCourse(entries) {
   const rows = timed.map((e, i) => { sum += e.zeit; return { ...e, rank: i + 1, diff: e.zeit - best, mean: sum / (i + 1) }; });
   return { rows, untimed, best, count: rows.length };
 }
+/* Tiefen-Regler (Ergänzung Michael/Claude, 19.12.2026): Standard Top 8 wie
+   bisher. Mit dem Regler auch tiefer bis zum ganzen Feld – die Zeiten dafür
+   schreibt der Netlify-Dienst zusätzlich nach run[g].feld. Die Eingabelisten
+   run[g].blau/.rot (Top 8) bleiben unverändert. */
+function kursQuelle(run, gender, kurs) {
+  const f = run[gender].feld && run[gender].feld[kurs];
+  const voll = (Array.isArray(f) ? f : Object.values(f || {})).filter(Boolean);
+  return ui.tiefe > 8 && voll.length ? voll : run[gender][kurs];
+}
+function kursTief(run, gender, kurs) {
+  const c = computeCourse(kursQuelle(run, gender, kurs));
+  if (ui.tiefe && c.rows.length > ui.tiefe) { c.rows = c.rows.slice(0, ui.tiefe); c.count = c.rows.length; }
+  return c;
+}
+/* Grösste wählbare Tiefe für ein Event: kleinster der beiden Kurse, bester Lauf */
+function maxTiefe(ev, gender) {
+  let m = 0;
+  for (const run of (ev && ev.runs) || []) {
+    if (!run[gender]) continue;
+    const n = k => { const f = run[gender].feld && run[gender].feld[k]; return (Array.isArray(f) ? f : Object.values(f || {})).filter(e => e && e.zeit != null).length; };
+    m = Math.max(m, Math.min(n("blau"), n("rot")));
+  }
+  return m;
+}
+function tiefeRegler(ev, gender) {
+  const max = maxTiefe(ev, gender);
+  if (max <= 8) return null;   // kein ganzes Feld vorhanden (manuelle oder ältere Events)
+  if (ui.tiefe > max) ui.tiefe = max;
+  const label = t => t >= max ? `Ganzes Feld (${max})` : t === 8 ? "Top 8 (Standard)" : "Top " + t;
+  const txt = el("b", null, label(ui.tiefe));
+  const r = el("input", { type: "range", min: "3", max: String(max), step: "1", value: String(ui.tiefe), "aria-label": "Vergleichstiefe" });
+  r.addEventListener("input", () => { txt.textContent = label(Number(r.value)); });
+  r.addEventListener("change", () => { ui.tiefe = Number(r.value); render(); });
+  const box = el("div", { class: "tf-regler" },
+    el("div", { class: "tf-kopf" }, el("span", null, "Vergleich Blau/Rot:"), txt,
+      ui.tiefe !== 8 ? el("button", { class: "tf-reset", onclick: () => { ui.tiefe = 8; render(); } }, "zurück auf Top 8") : null),
+    r);
+  return box;
+}
 function computeRun(run, gender) {
-  const blau = computeCourse(run[gender].blau);
-  const rot = computeCourse(run[gender].rot);
+  const blau = kursTief(run, gender, "blau");
+  const rot = kursTief(run, gender, "rot");
   const n = Math.min(blau.count, rot.count);
   const deltas = [];
   for (let i = 0; i < n; i++) deltas.push({ rank: i + 1, delta: blau.rows[i].mean - rot.rows[i].mean });
@@ -989,7 +1040,10 @@ function render() {
   const run = currentRun();
   c.appendChild(renderRunRow(ev, run));
   if (!run) return;
+  { const kf = kursFairKarte(ev, ui.gender); if (!kf.hidden) c.appendChild(kf); }
   c.appendChild(renderCourses(run));
+  c.appendChild(einzelLaufHinweis(run));
+  { const tr = tiefeRegler(ev, ui.gender); if (tr) c.appendChild(tr); }
   c.appendChild(renderAnalyse(run));
   const paired = renderPairedCard(ev, ui.gender);
   if (paired) c.appendChild(paired);
@@ -1284,7 +1338,7 @@ function renderCoachPicker() {
   const sel = el("select", { class: "evpick-select", "aria-label": "Event wählen" });
   fuelleEventSelect(sel);
   if (currentEvent()) sel.value = ui.currentEventId;
-  sel.addEventListener("change", () => { ui.currentEventId = sel.value; ui.eventGewaehlt = true; ui.runId = "q1"; NUTZUNG.klick("rennen"); render(); });
+  sel.addEventListener("change", () => { ui.currentEventId = sel.value; ui.eventGewaehlt = true; ui.runId = "q1"; ui.tiefe = 8; NUTZUNG.klick("rennen"); render(); });
   p.appendChild(sel);
   p.appendChild(el("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" style="position:absolute;right:13px;top:50%;transform:translateY(-50%);width:15px;height:15px;stroke:var(--muted);pointer-events:none"><path d="M6 9l6 6 6-6"/></svg>' }));
 }
@@ -1292,6 +1346,8 @@ function renderCoach(c, ev) {
   if (!ev) { c.appendChild(el("div", { class: "ccard" }, el("div", { class: "empty-hint" }, "Noch keine Events veröffentlicht."))); return; }
   if (ui.gender === "summary") { const sw = renderCoachSummary(ev); sw.setAttribute("data-card", "uebersicht"); c.appendChild(sw); return; }
   if (finalsOben(ev)) { const fl = finalsLiveKarte(ev, ui.gender); if (fl) c.appendChild(fl); }
+  { const kf = kursFairKarte(ev, ui.gender); if (!kf.hidden) c.appendChild(kf); }
+  { const tr = tiefeRegler(ev, ui.gender); if (tr) c.appendChild(tr); }
   const sumRows = [];
   for (const run of ev.runs) {
     const res = computeRun(run, ui.gender);
@@ -1330,6 +1386,7 @@ function renderCoachRunCard(run, res) {
   const card = el("div", { class: "ccard", "data-card": String(run.label || run.id).toLowerCase() });
   card.appendChild(el("div", { class: "runhead" }, el("h3", null, run.label + " · " + GENDER_LABEL[ui.gender])));
   card.appendChild(bigVerdict(res));
+  card.appendChild(einzelLaufHinweis(run));
   const duo = el("div", { class: "duo" });
   for (const [kurs, cls] of [["blau", "b"], ["rot", "r"]]) {
     const comp = res[kurs];
@@ -1724,6 +1781,36 @@ async function anLaden(neuDatum) {
   AN.laedt = false;
   const alt = document.getElementById("anKarte"), ev = currentEvent();
   if (alt && ev) alt.replaceWith(analyseKarte(ev));
+  // Fairer Kursvergleich erscheint, sobald die Analyse nach der Quali da ist
+  if (ev && ui.gender !== "summary") { const kf = kursFairKarte(ev, ui.gender), altKf = document.getElementById("kfKarte");
+    if (altKf) altKf.replaceWith(kf); else if (!kf.hidden) render(); }
+}
+/* Fairer Kursvergleich prominent (Ergänzung Michael/Claude, 19.12.2026):
+   nach Q2 der laufbereinigte Paarvergleich über das ganze Feld – dieselben
+   Athlet:innen auf beiden Kursen. Die Q1-/Q2-Karten vergleichen dagegen je
+   Lauf verschiedene Fahrer:innen pro Kurs. */
+function kursFairKarte(ev, g) {
+  const box = el("div", { class: "kf-card", id: "kfKarte", "data-card": "kursfair" });
+  const a = AN.daten && ev && AN.daten[ev.datum], x = a && a[g];
+  if (!x || !x.qualiFertig || !x.kurs || x.kurs.delta == null || /team/i.test(ev.ort || "")) { box.hidden = true; return box; }
+  const k = anKursSatz(x.kurs);
+  if (k.cls) box.classList.add(k.cls);
+  box.appendChild(el("div", { class: "k" }, "Fairer Kursvergleich · Q1 + Q2 · ganzes Feld"));
+  box.appendChild(el("div", { class: "an-big " + k.cls }, k.gross, el("span", { class: "an-badge " + (x.kurs.gesichert ? "an-ok" : "an-na") }, x.kurs.gesichert ? "gesichert" : "im Zufallsbereich")));
+  box.appendChild(el("div", { class: "t" }, k.txt + ". Die Q1-/Q2-Karten unten vergleichen pro Lauf verschiedene Fahrer:innen auf Blau und Rot."));
+  return box;
+}
+function einzelLaufHinweis(run) {
+  return el("div", { class: "el-hinweis" }, `Nur ${run.label || "dieser Lauf"}: Auf Blau und Rot fahren verschiedene Athlet:innen. Kleine Unterschiede sagen wenig über den Kurs – fair ist der Vergleich über beide Läufe (nach Q2).`);
+}
+/* Kurswahl der Gesetzten in den Finals (die besser Qualifizierte wählt den Kurs) */
+function wahlHtml(w) {
+  if (!w || !w.n) return "";
+  const b = w.blau.n, r = w.rot.n;
+  let t = `Kurswahl der Gesetzten: <b style="color:var(--blau)">Blau ${b}</b> · <b style="color:var(--rot)">Rot ${r}</b>`;
+  if ((!b || !r) && w.n >= 2) t += ` – alle wählten ${b ? "Blau" : "Rot"}. Kurs- und Favoritenvorteil sind hier nicht trennbar.`;
+  else t += `<br>Gesetzte gewannen auf gewähltem Blau ${w.blau.siege}/${b}, auf gewähltem Rot ${w.rot.siege}/${r}`;
+  return t;
 }
 const AN_RUNDEN = ["1/32", "1/16", "1/8", "Viertelfinal", "Halbfinal", "Kleiner Final", "Final"];
 const anRundenSort = o => Object.entries(o).sort((a, b) => AN_RUNDEN.indexOf(a[0]) - AN_RUNDEN.indexOf(b[0]));
@@ -1769,7 +1856,7 @@ function analyseKarte(ev) {
   if (f && f.laeufe) {
     const runden = anRundenSort(f.proRunde).map(([r, v]) => `${r}: Blau ${v.blau}/${v.laeufe}`).join(" · ");
     box.appendChild(el("div", { class: "an-sec" }, el("div", { class: "t" }, "Finals (K.-o.)"),
-      el("div", { class: "an-txt", html: `Siege nach Kurs: <b style="color:var(--blau)">Blau ${f.siegeBlau}</b> · <b style="color:var(--rot)">Rot ${f.siegeRot}</b> von ${f.laeufe} Läufen<br>Besser Qualifizierte gewannen ${f.besserGesetzt} von ${f.laeufe} (${Math.round(100 * f.besserGesetzt / f.laeufe)} %)<br><span style="color:var(--muted)">${esc(runden)}</span>` })));
+      el("div", { class: "an-txt", html: `Siege nach Kurs: <b style="color:var(--blau)">Blau ${f.siegeBlau}</b> · <b style="color:var(--rot)">Rot ${f.siegeRot}</b> von ${f.laeufe} Läufen<br>Besser Qualifizierte gewannen ${f.besserGesetzt} von ${f.laeufe} (${Math.round(100 * f.besserGesetzt / f.laeufe)} %)<br>${f.wahl && f.wahl.n ? wahlHtml(f.wahl) + "<br>" : ""}<span style="color:var(--muted)">${esc(runden)}</span>` })));
     // 6 Quali -> Final
     const det = el("details", null, el("summary", null, "Quali-Platz → Schlussrang (" + f.quFi.length + ")"));
     const tbl = el("table", { class: "an-tbl" }, el("tr", null, ...["Quali", "Name", "Nat.", "Rang", "Siege B/R"].map(h => el("th", null, h))));
@@ -1802,6 +1889,7 @@ function finalsLiveKarte(ev, g) {
     `<b style="color:var(--blau)">Blau ${b}</b> · <b style="color:var(--rot)">Rot ${r}</b>` +
     (z.vorsprungBlau != null || z.vorsprungRot != null ? ` · Typischer Vorsprung der Sieger (Median): Blau ${z.vorsprungBlau != null ? z.vorsprungBlau.toFixed(2) + " s" : "–"}, Rot ${z.vorsprungRot != null ? z.vorsprungRot.toFixed(2) + " s" : "–"}` : "") +
     `<br>Favorit:in gewann ${z.besserGesetzt || 0} von ${n}<br><span style="color:var(--muted)">${esc(runden)}</span>` }));
+  if (z.wahl && z.wahl.n) box.appendChild(el("div", { class: "fl-wahl", html: wahlHtml(z.wahl) }));
   const fmt = (p, kurs, w) => el("span", { class: (w === kurs ? "w " : "") + (p && p.c === "SUI" ? "sui" : ""), style: "color:var(--" + kurs + ")" },
     p ? `${p.n} (${p.s})` : "–");
   for (const L of arrW(z.letzte)) box.appendChild(el("div", { class: "fl-lauf" },
@@ -1833,14 +1921,20 @@ function openSaisonanalyse() {
     if (!rennen.length) { paper.appendChild(el("div", { class: "st-empty" }, AN.laedt ? "lade …" : "Noch keine Analysen vorhanden.")); doc.appendChild(paper); return; }
     for (const g of ["frauen", "maenner"]) {
       const sec = el("div", { class: "st-sec" }, el("h3", null, GENDER_LABEL[g]));
-      const tbl = el("table", { class: "an-tbl" }, el("tr", null, ...["Datum", "Rennen", "Kurs (Blau − Rot)", "Final: Siege B/R", "Bessere Quali gewinnt"].map(h => el("th", null, h))));
-      let L = 0, B = 0, BG = 0; const rundeSum = {}; const eimer = {};
+      const tbl = el("table", { class: "an-tbl" }, el("tr", null, ...["Datum", "Rennen", "Kurs (Blau − Rot)", "Final: Siege B/R", "Bessere Quali gewinnt", "Wahl Gesetzte B/R", "Wahl = schnellerer Kurs?"].map(h => el("th", null, h))));
+      let L = 0, B = 0, BG = 0; const rundeSum = {}; const eimer = {}; const WS = { n: 0, bn: 0, bs: 0, rn: 0, rs: 0 };
       for (const a of rennen) {
         const x = a[g]; if (!x) continue;
         const k = (x.qualiFertig && x.kurs) || {}, f = x.finalFertig ? x.final : null;
         tbl.appendChild(el("tr", null, el("td", null, fmtDatum(a.datum)), el("td", null, a.ort + " " + (a.disziplin || "")),
           el("td", { html: k.delta == null ? "–" : `${anS(k.delta)} s <span style="color:var(--muted)">±${k.bereich.toFixed(2)}</span>${k.gesichert ? ' <span class="an-badge an-ok">gesichert</span>' : ""}` }),
-          el("td", null, f ? `${f.siegeBlau} / ${f.siegeRot}` : "–"), el("td", null, f ? `${f.besserGesetzt}/${f.laeufe}` : "–")));
+          el("td", null, f ? `${f.siegeBlau} / ${f.siegeRot}` : "–"), el("td", null, f ? `${f.besserGesetzt}/${f.laeufe}` : "–"),
+          el("td", null, f && f.wahl && f.wahl.n ? `${f.wahl.blau.n} / ${f.wahl.rot.n}` : "–"),
+          el("td", null, (() => {   // nur wenn der Quali-Kursunterschied gesichert ist
+            const w = f && f.wahl; if (!w || !w.n || !k.gesichert) return "–";
+            const schnell = k.delta < 0 ? "blau" : "rot", mehr = w.blau.n > w.rot.n ? "blau" : w.rot.n > w.blau.n ? "rot" : null;
+            return !mehr ? "geteilt" : mehr === schnell ? "✓ ja" : "✗ nein"; })())));
+        if (f && f.wahl) { WS.n += f.wahl.n; WS.bn += f.wahl.blau.n; WS.bs += f.wahl.blau.siege; WS.rn += f.wahl.rot.n; WS.rs += f.wahl.rot.siege; }
         if (f) {
           L += f.laeufe; B += f.siegeBlau; BG += f.besserGesetzt;
           for (const [r, v] of Object.entries(f.proRunde)) { const s = rundeSum[r] || (rundeSum[r] = { l: 0, b: 0, bg: 0 }); s.l += v.laeufe; s.b += v.blau; s.bg += v.besser; }
@@ -1856,7 +1950,8 @@ function openSaisonanalyse() {
       if (L) {
         sec.appendChild(el("div", { class: "an-txt", style: "margin-top:8px", html:
           `<b>Saison K.-o.:</b> Blau gewann ${B} von ${L} Läufen (${Math.round(100 * B / L)} %), die besser Qualifizierten ${BG} von ${L} (${Math.round(100 * BG / L)} %).<br>` +
-          anRundenSort(rundeSum).map(([r, v]) => `${r}: Blau ${Math.round(100 * v.b / v.l)} %, Favorit ${Math.round(100 * v.bg / v.l)} % (${v.l})`).join(" · ") }));
+          anRundenSort(rundeSum).map(([r, v]) => `${r}: Blau ${Math.round(100 * v.b / v.l)} %, Favorit ${Math.round(100 * v.bg / v.l)} % (${v.l})`).join(" · ") +
+          (WS.n ? `<br><b>Kurswahl:</b> Gesetzte wählten Blau ${WS.bn} von ${WS.n} (${Math.round(100 * WS.bn / WS.n)} %). Siegquote auf gewähltem Blau ${WS.bn ? Math.round(100 * WS.bs / WS.bn) + " %" : "–"}, auf gewähltem Rot ${WS.rn ? Math.round(100 * WS.rs / WS.rn) + " %" : "–"}.` : "") }));
         const t2 = el("table", { class: "an-tbl", style: "margin-top:8px" }, el("tr", null, ...["Quali-Platz", "Athlet:innen", "Halbfinal erreicht", "In der 1/8 raus"].map(h => el("th", null, h))));
         for (const e of ["1–4", "5–8", "9–12", "13–16"]) { const z = eimer[e]; if (!z) continue;
           t2.appendChild(el("tr", null, el("td", null, e), el("td", null, String(z.n)), el("td", null, Math.round(100 * z.top4 / z.n) + " %"), el("td", null, Math.round(100 * z.raus18 / z.n) + " %"))); }
@@ -1869,7 +1964,7 @@ function openSaisonanalyse() {
       }
       paper.appendChild(sec);
     }
-    paper.appendChild(el("div", { class: "st-foot" }, "Kurs: negativ = Blau schneller. «gesichert» = Unterschied grösser als der 95 %-Bereich. Favorit = besser Qualifizierte:r im K.-o.-Lauf. Quelle: FIS-Livefeeds, öffentlich."));
+    paper.appendChild(el("div", { class: "st-foot" }, "Kurs: negativ = Blau schneller. «gesichert» = Unterschied grösser als der 95 %-Bereich. Favorit = besser Qualifizierte:r im K.-o.-Lauf; sie/er wählt den Kurs. «Wahl = schnellerer Kurs?» nur bei gesichertem Quali-Unterschied. Quelle: FIS-Livefeeds, öffentlich."));
     doc.appendChild(paper);
   };
   page.appendChild(el("div", { class: "st-bar" }, el("h2", null, "Saisonanalyse"),
@@ -2330,7 +2425,7 @@ $("#peekBtn").addEventListener("click", () => {
   f.type = f.type === "password" ? "text" : "password";
   f.focus();
 });
-$("#eventSelect").addEventListener("change", e => { ui.currentEventId = e.target.value; ui.eventGewaehlt = true; ui.runId = "q1"; render(); });
+$("#eventSelect").addEventListener("change", e => { ui.currentEventId = e.target.value; ui.eventGewaehlt = true; ui.runId = "q1"; ui.tiefe = 8; render(); });
 $("#genderSeg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   ui.gender = b.dataset.g; NUTZUNG.klick("ansicht-" + ui.gender); render();
