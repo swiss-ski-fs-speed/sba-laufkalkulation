@@ -451,6 +451,7 @@ if (process.argv.includes("--selftest-pdf")) {
 }
 
 exports._lesePdfs = lesePdfs;
+exports._fb = { fbLogin, fbGetState, fbPutState, autoEvent, dbUrl: FB.dbUrl };   // für functions/finals.js (Ergänzung 19.12.2026)
 exports._leseTeamStartlistePdf = leseTeamStartlistePdf;
 exports._leseTeam = leseTeam; exports._teamPlausibel = teamPlausibel; exports._upsertTeam = upsertTeam;   // für testlog ?pdfprobe (nur lesen, Ergänzung Michael/Claude)
 

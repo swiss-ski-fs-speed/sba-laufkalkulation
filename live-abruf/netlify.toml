@@ -16,3 +16,13 @@
 # von heute bis in 2 Tagen (FIS-Kalender, Live-Seite, Feed, Startlisten).
 [functions."vorbereitung"]
   schedule = "*/30 * * * *"
+
+# Analysen über das ganze Feld (Ergänzung Michael/Claude, 19.12.2026): alle 15 Min.
+# heute/gestern neu rechnen (bis abgeschlossen) und fehlende Renntage nachholen.
+[functions."analyse"]
+  schedule = "*/15 * * * *"
+
+# Finals live (Ergänzung Michael/Claude, 19.12.2026): an Renntagen jede Minute
+# die Final-Feeds lesen und eine Zusammenfassung ins App-Event schreiben.
+[functions."finals"]
+  schedule = "* * * * *"

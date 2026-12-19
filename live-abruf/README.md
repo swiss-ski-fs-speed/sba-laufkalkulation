@@ -152,3 +152,22 @@ schreibt nie in die App, Ergebnis im Journal.
   Die Prüfung läuft von gestern (Nachkontrolle: Live-Zeiten empfangen, Live → App,
   Fehlermeldungen, Resultat-PDF) bis in 2 Tagen und bleibt die ganze Saison gespeichert.
   Feste Notizen zu Renntagen in `lib/vorbereitung.js` (`NOTIZEN`, z. B. Snow Ruyi).
+
+## Nachtrag 19.12.2026 – Analysen über das ganze Feld (Ergänzung Michael/Claude)
+
+- **`functions/analyse.js`** (stündlich): rechnet nach jedem Renntag aus den vollständigen
+  FIS-Livefeeds (Quali `lv-sbpq<codex>`, Final `lv-sbp<codex+1>`) die Analysen aus
+  `lib/analyse.js` und legt sie im Blob-Store `analyse` ab (Schlüssel = Datum).
+- **`functions/analysen.js`** (GET, CORS für die App): liefert alle Analysen; `?neu=JJJJ-MM-TT`
+  rechnet einen Renntag sofort neu.
+- Inhalt: Kursvergleich ganzes Feld (laufbereinigter Paarvergleich, 95 %-Bereich, Ausreisser
+  > 3 robuste SD und > 1 s ausgeschlossen), Veränderung während der Quali (Regression auf
+  Startplatz, Zeit im anderen Lauf als Leistungsmass), Finals (Siege nach Kurs, Favoritensiege
+  pro Runde), Quali-Platz → Schlussrang.
+- App: Karte «Analyse ganzes Feld» beim Rennen (Coaches und CC), Menü «Saisonanalyse».
+- Test: `node functions/analyse.js --selftest-analyse` (echte Feeds Snow Ruyi Frauen).
+- **Finals live (`functions/finals.js`, jede Minute):** an Renntagen die Final-Feeds lesen
+  (lv-sbp<Quali-Codex + 1>) und `ev.finals.<geschlecht>` im App-Event schreiben (nur diesen
+  Teil, nur bei Änderungen, nur Auto-Events): Siege pro Kurs gesamt und pro Runde, typischer
+  Vorsprung der Sieger (Median), Favoritensiege, letzte 8 Läufe. App: Karte «Finals live»
+  (oben am Renntag, danach unten). Test: `node functions/finals.js --selftest-finals`.

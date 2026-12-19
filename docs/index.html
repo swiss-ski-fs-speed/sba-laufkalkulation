@@ -407,6 +407,34 @@ table.ptab tr:last-child td{border-bottom:none}
 .ds-pt .i{font-weight:900;text-align:center} .ds-pt .i.ok{color:var(--good)} .ds-pt .i.no{color:var(--red)} .ds-pt .i.na{color:var(--faint)}
 .ds-pt .t{font-weight:650} .ds-pt .x{color:var(--ink2)}
 @media(max-width:640px){.ds-pt{grid-template-columns:22px 1fr}.ds-pt .x{grid-column:2}}
+/* Analysen ganzes Feld (Ergänzung Michael/Claude, 19.12.2026) */
+.an-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px 16px;margin-top:12px}
+.an-card h4{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin:0 0 2px}
+.an-card .sub{font-size:12px;color:var(--muted);margin-bottom:10px}
+.an-sec{border-top:1px solid var(--line);padding:9px 0 4px}
+.an-sec .t{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
+.an-big{font-size:16px;font-weight:800;color:var(--ink)} .an-big.blau{color:var(--blau)} .an-big.rot{color:var(--rot)}
+.an-txt{font-size:12.5px;color:var(--ink2);margin-top:2px;line-height:1.45}
+.an-badge{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:6px;vertical-align:1px}
+.an-ok{background:#e3f4ec;color:var(--good)} .an-na{background:var(--st-track,#eef0f4);color:var(--muted)}
+.an-tbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.an-tbl th{font-size:10.5px;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 6px;border-bottom:1.5px solid var(--line)}
+.an-tbl td{padding:5px 6px;border-bottom:1px solid var(--line)}
+.an-tbl tr.sui td{background:#fdecec;font-weight:700}
+.an-card details summary{cursor:pointer;font-size:12.5px;font-weight:700;color:var(--blau);margin:4px 0}
+/* Finals live (Ergänzung Michael/Claude, 19.12.2026) */
+.fl-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:12px 16px;margin-bottom:12px;border-left:5px solid var(--ink2)}
+.fl-card.blau{border-left-color:var(--blau)} .fl-card.rot{border-left-color:var(--rot)}
+.fl-kopf{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.fl-kopf b{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.fl-kopf span{font-size:11.5px;color:var(--muted)}
+.fl-gross{font-size:20px;font-weight:900;margin:4px 0 2px} .fl-gross.blau{color:var(--blau)} .fl-gross.rot{color:var(--rot)}
+.fl-hinweis{font-size:13px;font-weight:700;color:var(--ink);margin-bottom:6px}
+.fl-txt{font-size:12.5px;color:var(--ink2);line-height:1.5}
+.fl-lauf{display:grid;grid-template-columns:86px 1fr 1fr 54px;gap:6px;font-size:12.5px;padding:4px 0;border-top:1px solid var(--line);align-items:center}
+.fl-lauf .w{font-weight:800} .fl-lauf .sui{background:#fdecec;border-radius:4px;padding:0 3px}
+.fl-lauf .rd{color:var(--muted);font-size:11.5px}
+@media(max-width:480px){.fl-lauf{grid-template-columns:64px 1fr 1fr 44px;font-size:12px}}
 .vb-panel{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:12px}
 .vb-panel summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
 .vb-panel summary::-webkit-details-marker{display:none}
@@ -934,6 +962,7 @@ function enterApp() {
   updateStatus();
   if (ui.role === "cc" && dbEmpty && FB) schedulePush();   // Datenbank mit Startdaten befüllen
   if (ui.role === "cc") vbStarten();
+  anStarten();
 }
 
 /* ---------- Render-Weiche ---------- */
@@ -949,6 +978,9 @@ function render() {
   if (ui.role === "coach") { renderCoachPicker(); renderCoach(c, ev); return; }
   $("#evpick").hidden = true;
   if (ev) c.appendChild(vbPanel(ev));
+  // Finals live oben am Renntag bzw. solange sie laufen, danach unten bei der Analyse
+  const flOben = ev && ui.gender !== "summary" && finalsOben(ev) ? finalsLiveKarte(ev, ui.gender) : null;
+  if (flOben) c.appendChild(flOben);
   if (!ev) {
     c.appendChild(el("div", { class: "card" }, el("div", { class: "empty-hint" }, "Kein Event vorhanden. Lege über das Menü (⋮) ein neues Event an.")));
     return;
@@ -961,6 +993,8 @@ function render() {
   c.appendChild(renderAnalyse(run));
   const paired = renderPairedCard(ev, ui.gender);
   if (paired) c.appendChild(paired);
+  if (!finalsOben(ev)) { const fl = finalsLiveKarte(ev, ui.gender); if (fl) c.appendChild(fl); }
+  c.appendChild(analyseKarte(ev));
 }
 /* Reihenfolge der Rennauswahl (Ergänzung Michael/Claude, 24.11.2026):
    zuoberst das aktuelle Rennen (heute oder gestern), dann die kommenden
@@ -1257,6 +1291,7 @@ function renderCoachPicker() {
 function renderCoach(c, ev) {
   if (!ev) { c.appendChild(el("div", { class: "ccard" }, el("div", { class: "empty-hint" }, "Noch keine Events veröffentlicht."))); return; }
   if (ui.gender === "summary") { const sw = renderCoachSummary(ev); sw.setAttribute("data-card", "uebersicht"); c.appendChild(sw); return; }
+  if (finalsOben(ev)) { const fl = finalsLiveKarte(ev, ui.gender); if (fl) c.appendChild(fl); }
   const sumRows = [];
   for (const run of ev.runs) {
     const res = computeRun(run, ui.gender);
@@ -1266,6 +1301,8 @@ function renderCoach(c, ev) {
   }
   const paired = renderPairedCard(ev, ui.gender);
   if (paired) { paired.classList.add("ccard-style"); paired.setAttribute("data-card", "paarvergleich"); c.appendChild(paired); }
+  if (!finalsOben(ev)) { const fl = finalsLiveKarte(ev, ui.gender); if (fl) c.appendChild(fl); }
+  if (c.children.length) c.appendChild(analyseKarte(ev));
   if (!c.children.length) {
     c.appendChild(el("div", { class: "ccard" }, el("div", { class: "empty-hint" }, "Für " + GENDER_LABEL[ui.gender] + " sind noch keine Zeiten erfasst.")));
   }
@@ -1386,6 +1423,7 @@ function openMenu() {
     list.appendChild(mk(ICONS.plus, "Saisonkalender abgleichen", syncSeasonCalendar));
     list.appendChild(mk(ICONS.chart, "Datenstand (was ist geladen?)", openDatenstand));
     list.appendChild(mk(ICONS.chart, "Nutzungsstatistik", openStats));
+    list.appendChild(mk(ICONS.chart, "Saisonanalyse", openSaisonanalyse));
     if (currentEvent()) {
       list.appendChild(mk(ICONS.edit, "Event bearbeiten", () => openEventForm(currentEvent())));
       list.appendChild(mk(ICONS.copy, "Event duplizieren", duplicateEvent));
@@ -1396,6 +1434,7 @@ function openMenu() {
     if (FB && FB.changePassword) list.appendChild(mk(ICONS.edit, "Passwort ändern", openPasswortForm));
   } else {
     s.appendChild(el("h3", { html: ICONS.edit + "Coaches" }));
+    list.appendChild(mk(ICONS.chart, "Saisonanalyse", openSaisonanalyse));
   }
   list.appendChild(el("div", { class: "menu-sep" }));
   list.appendChild(mk(ICONS.logout, "Abmelden", logout));
@@ -1666,6 +1705,182 @@ function statsVorgaben() {
    Übersicht pro Wettkampf: was ist in der App geladen, was fehlt noch.
    Liest nur den aktuellen App-Stand (Firebase), schreibt nichts.
    (Ergänzung Michael/Claude, 04.12.2026) */
+/* ===================== ANALYSEN GANZES FELD =====================
+   Alle Zeiten aus dem FIS-Livefeed (nicht nur die Top 8), gerechnet auf Netlify
+   (functions/analyse.js, stündlich). Für Coaches und Command Center.
+   (Ergänzung Michael/Claude, 19.12.2026) */
+const ANALYSE_URL = "https://sba-live-abruf.netlify.app/.netlify/functions/analysen";
+const AN = { daten: null, laedt: false, timer: null, fehler: null };
+function anStarten() {
+  anLaden();
+  if (!AN.timer) AN.timer = setInterval(() => { if (ui.role && document.visibilityState === "visible") anLaden(); }, 10 * 60e3);
+}
+async function anLaden(neuDatum) {
+  if (AN.laedt) return; AN.laedt = true;
+  try {
+    const r = await fetch(ANALYSE_URL + (neuDatum ? "?neu=" + neuDatum : ""), { cache: "no-store" });
+    if (r.ok) { AN.daten = (await r.json()).saison || {}; AN.fehler = null; } else AN.fehler = "HTTP " + r.status;
+  } catch (e) { AN.fehler = e.message; }
+  AN.laedt = false;
+  const alt = document.getElementById("anKarte"), ev = currentEvent();
+  if (alt && ev) alt.replaceWith(analyseKarte(ev));
+}
+const AN_RUNDEN = ["1/32", "1/16", "1/8", "Viertelfinal", "Halbfinal", "Kleiner Final", "Final"];
+const anRundenSort = o => Object.entries(o).sort((a, b) => AN_RUNDEN.indexOf(a[0]) - AN_RUNDEN.indexOf(b[0]));
+const anS = x => (x > 0 ? "+" : "") + Number(x).toFixed(2);
+function anKursSatz(k) {
+  if (!k || k.delta == null) return { gross: "Noch keine Aussage", cls: "", txt: "zu wenige Athlet:innen mit beiden Läufen" };
+  const kurs = k.delta < 0 ? "blau" : "rot";
+  return { gross: (Math.abs(k.delta) < 0.005 ? "Ausgeglichen" : KURS_LABEL[kurs] + " schneller um " + Math.abs(k.delta).toFixed(2) + " s"), cls: Math.abs(k.delta) < 0.005 ? "" : kurs,
+    txt: `Bereich ±${k.bereich.toFixed(2)} s (95 %) · ${k.paare} Athlet:innen mit beiden Läufen` + (k.ausreisser ? `, ${k.ausreisser} Ausreisser (Sturz/Fehler) nicht gezählt` : "") +
+      (k.lauf != null ? ` · Lauf 2 ${k.lauf > 0 ? "langsamer" : "schneller"} um ${Math.abs(k.lauf).toFixed(2)} s (herausgerechnet)` : "") };
+}
+function analyseKarte(ev) {
+  const box = el("div", { class: "an-card", id: "anKarte", "data-card": "analyse" });
+  const a = AN.daten && AN.daten[ev.datum];
+  const g = ui.gender === "summary" ? "frauen" : ui.gender;
+  if (/team/i.test(ev.ort || "") || !(FIS_WC_2627.some(r => r.datum === ev.datum))) { box.hidden = true; return box; }
+  box.appendChild(el("h4", null, "Analyse ganzes Feld · " + GENDER_LABEL[g]));
+  const x = a && a[g];
+  // Erst nach abgeschlossener Quali anzeigen – keine Halbstände während des Rennens
+  if (!x || !x.qualiFertig || (!x.kurs && !x.final)) {
+    box.appendChild(el("div", { class: "sub" }, AN.laedt ? "lade …" : AN.fehler ? "Analyse nicht erreichbar (" + AN.fehler + ")" : "Analyse folgt nach der Quali (wird automatisch erstellt)."));
+    if (ui.role === "cc") box.appendChild(el("button", { class: "btn", style: "max-width:220px", onclick: () => anLaden(ev.datum) }, "Jetzt rechnen"));
+    return box;
+  }
+  box.appendChild(el("div", { class: "sub" }, `Alle Zeiten aus dem FIS-Livefeed (Q1 ${x.feld ? x.feld.q1 : "–"}, Q2 ${x.feld ? x.feld.q2 : "–"}), nicht nur die Top 8 · Stand ${new Date(a.erstellt).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`));
+  // 1+2 Kursvergleich
+  if (x.kurs) {
+    const k = anKursSatz(x.kurs);
+    box.appendChild(el("div", { class: "an-sec" }, el("div", { class: "t" }, "Kursvergleich (gleiche Athlet:innen auf beiden Kursen)"),
+      el("div", { class: "an-big " + k.cls }, k.gross, x.kurs.delta != null ? el("span", { class: "an-badge " + (x.kurs.gesichert ? "an-ok" : "an-na") }, x.kurs.gesichert ? "gesichert" : "im Zufallsbereich") : null),
+      el("div", { class: "an-txt" }, k.txt)));
+  }
+  // 4 Verlauf
+  if (x.verlauf && x.verlauf.length) {
+    const zeilen = x.verlauf.filter(v => v.pro10 != null);
+    const sicher = zeilen.filter(v => v.gesichert);
+    box.appendChild(el("div", { class: "an-sec" }, el("div", { class: "t" }, "Veränderung während der Quali (pro 10 Starter:innen)"),
+      el("div", { class: "an-txt", html: zeilen.length ? zeilen.map(v => `Q${v.lauf} <b style="color:var(--${v.kurs})">${KURS_LABEL[v.kurs]}</b> ${anS(v.pro10)} s <span style="color:var(--muted)">(±${v.bereich.toFixed(2)})</span>${v.gesichert ? ' <span class="an-badge an-ok">gesichert</span>' : ""}`).join(" · ") : "zu wenig Daten" }),
+      el("div", { class: "an-txt", style: "color:var(--muted)" }, sicher.length ? "Plus = Kurs wird mit den Startnummern langsamer." : "Keine gesicherte Veränderung – die Kurse blieben über die Quali etwa gleich.")));
+  }
+  // 3 Final
+  const f = x.finalFertig ? x.final : null;   // Final-Teil erst nach den Finals
+  if (f && f.laeufe) {
+    const runden = anRundenSort(f.proRunde).map(([r, v]) => `${r}: Blau ${v.blau}/${v.laeufe}`).join(" · ");
+    box.appendChild(el("div", { class: "an-sec" }, el("div", { class: "t" }, "Finals (K.-o.)"),
+      el("div", { class: "an-txt", html: `Siege nach Kurs: <b style="color:var(--blau)">Blau ${f.siegeBlau}</b> · <b style="color:var(--rot)">Rot ${f.siegeRot}</b> von ${f.laeufe} Läufen<br>Besser Qualifizierte gewannen ${f.besserGesetzt} von ${f.laeufe} (${Math.round(100 * f.besserGesetzt / f.laeufe)} %)<br><span style="color:var(--muted)">${esc(runden)}</span>` })));
+    // 6 Quali -> Final
+    const det = el("details", null, el("summary", null, "Quali-Platz → Schlussrang (" + f.quFi.length + ")"));
+    const tbl = el("table", { class: "an-tbl" }, el("tr", null, ...["Quali", "Name", "Nat.", "Rang", "Siege B/R"].map(h => el("th", null, h))));
+    for (const t of f.quFi) tbl.appendChild(el("tr", { class: t.nation === "SUI" ? "sui" : "" },
+      el("td", null, String(t.seed)), el("td", null, t.name), el("td", null, t.nation), el("td", null, t.rang || "–"), el("td", null, `${t.siegeBlau}/${t.siegeRot}`)));
+    det.appendChild(tbl);
+    box.appendChild(el("div", { class: "an-sec" }, det));
+  } else box.appendChild(el("div", { class: "an-sec" }, el("div", { class: "t" }, "Finals (K.-o.)"), el("div", { class: "an-txt" }, "Auswertung folgt nach den Finals.")));
+  return box;
+}
+
+/* Finals live: vom Netlify-Dienst functions/finals.js jede Minute ins Event
+   geschrieben (ev.finals.frauen / .maenner). Kommt über Firebase sofort an. */
+function finalsLiveKarte(ev, g) {
+  const z = ev && ev.finals && ev.finals[g];
+  if (!z || !z.laeufe) return null;
+  const n = z.laeufe, b = z.siegeBlau || 0, r = z.siegeRot || 0;
+  const fuehrt = b === r ? null : b > r ? "blau" : "rot";
+  const anteil = Math.max(b, r) / n;
+  const hinweis = n < 6 ? "Noch wenige Läufe – Tendenz mit Vorsicht lesen."
+    : anteil >= 0.65 ? `Bisher klarer Vorteil ${KURS_LABEL[fuehrt]} (${Math.round(anteil * 100)} % der Läufe).`
+    : "Bisher kein klarer Kursvorteil.";
+  const box = el("div", { class: "fl-card " + (fuehrt || ""), "data-card": "finals" });
+  const stand = z.stand ? new Date(z.stand).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) : "";
+  box.appendChild(el("div", { class: "fl-kopf" }, el("b", null, "Finals " + (z.fertig ? "· abgeschlossen" : "live") + " · " + GENDER_LABEL[g]), el("span", null, "Stand " + stand)));
+  box.appendChild(el("div", { class: "fl-gross " + (fuehrt || "") }, fuehrt ? `${KURS_LABEL[fuehrt].toUpperCase()} gewinnt ${Math.max(b, r)} von ${n}` : `Ausgeglichen · ${b} : ${r}`));
+  box.appendChild(el("div", { class: "fl-hinweis" }, hinweis));
+  const runden = arrW(z.proRunde).map(x => `${x.runde}: Blau ${x.blau} · Rot ${x.laeufe - x.blau}`).join("  |  ");
+  box.appendChild(el("div", { class: "fl-txt", html:
+    `<b style="color:var(--blau)">Blau ${b}</b> · <b style="color:var(--rot)">Rot ${r}</b>` +
+    (z.vorsprungBlau != null || z.vorsprungRot != null ? ` · Typischer Vorsprung der Sieger (Median): Blau ${z.vorsprungBlau != null ? z.vorsprungBlau.toFixed(2) + " s" : "–"}, Rot ${z.vorsprungRot != null ? z.vorsprungRot.toFixed(2) + " s" : "–"}` : "") +
+    `<br>Favorit:in gewann ${z.besserGesetzt || 0} von ${n}<br><span style="color:var(--muted)">${esc(runden)}</span>` }));
+  const fmt = (p, kurs, w) => el("span", { class: (w === kurs ? "w " : "") + (p && p.c === "SUI" ? "sui" : ""), style: "color:var(--" + kurs + ")" },
+    p ? `${p.n} (${p.s})` : "–");
+  for (const L of arrW(z.letzte)) box.appendChild(el("div", { class: "fl-lauf" },
+    el("span", { class: "rd" }, L.r), fmt(L.b, "blau", L.w), fmt(L.o, "rot", L.w),
+    el("span", { class: "rd" }, L.w ? (L.w === "blau" ? "Blau" : "Rot") + (L.g != null ? " +" + Number(L.g).toFixed(2) : "") : "")));
+  return box;
+}
+function finalsOben(ev) {
+  const heute = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+  const f = (ev && ev.finals) || {};
+  const laeuft = ["frauen", "maenner"].some(g => f[g] && !f[g].fertig);
+  return !!ev && (ev.datum === heute || laeuft);
+}
+const arrW = v => (Array.isArray(v) ? v : Object.values(v || {})).filter(Boolean);
+
+/* Saisonanalyse (alle Rennen) */
+function openSaisonanalyse() {
+  const page = $("#statsPage");
+  page.innerHTML = "";
+  const doc = el("div", { class: "st-doc" });
+  const zeichne = () => {
+    doc.innerHTML = "";
+    const d = AN.daten || {};
+    const rennen = Object.values(d).filter(a => a && a.datum).sort((a, b) => a.datum.localeCompare(b.datum));
+    const paper = el("div", { class: "st-paper" });
+    paper.appendChild(el("div", { class: "st-kicker" }, "SBA Laufkalkulation · Saison 2026/27"));
+    paper.appendChild(el("div", { class: "st-title" }, "Saisonanalyse"));
+    paper.appendChild(el("div", { class: "st-sub" }, `${rennen.length} Rennen · ganzes Feld aus den FIS-Livefeeds · Blau/Rot-Vergleich laufbereinigt, mit 95 %-Bereich`));
+    if (!rennen.length) { paper.appendChild(el("div", { class: "st-empty" }, AN.laedt ? "lade …" : "Noch keine Analysen vorhanden.")); doc.appendChild(paper); return; }
+    for (const g of ["frauen", "maenner"]) {
+      const sec = el("div", { class: "st-sec" }, el("h3", null, GENDER_LABEL[g]));
+      const tbl = el("table", { class: "an-tbl" }, el("tr", null, ...["Datum", "Rennen", "Kurs (Blau − Rot)", "Final: Siege B/R", "Bessere Quali gewinnt"].map(h => el("th", null, h))));
+      let L = 0, B = 0, BG = 0; const rundeSum = {}; const eimer = {};
+      for (const a of rennen) {
+        const x = a[g]; if (!x) continue;
+        const k = (x.qualiFertig && x.kurs) || {}, f = x.finalFertig ? x.final : null;
+        tbl.appendChild(el("tr", null, el("td", null, fmtDatum(a.datum)), el("td", null, a.ort + " " + (a.disziplin || "")),
+          el("td", { html: k.delta == null ? "–" : `${anS(k.delta)} s <span style="color:var(--muted)">±${k.bereich.toFixed(2)}</span>${k.gesichert ? ' <span class="an-badge an-ok">gesichert</span>' : ""}` }),
+          el("td", null, f ? `${f.siegeBlau} / ${f.siegeRot}` : "–"), el("td", null, f ? `${f.besserGesetzt}/${f.laeufe}` : "–")));
+        if (f) {
+          L += f.laeufe; B += f.siegeBlau; BG += f.besserGesetzt;
+          for (const [r, v] of Object.entries(f.proRunde)) { const s = rundeSum[r] || (rundeSum[r] = { l: 0, b: 0, bg: 0 }); s.l += v.laeufe; s.b += v.blau; s.bg += v.besser; }
+          for (const t of f.quFi) {
+            const e = t.seed <= 4 ? "1–4" : t.seed <= 8 ? "5–8" : t.seed <= 12 ? "9–12" : "13–16";
+            const z = eimer[e] || (eimer[e] = { n: 0, top4: 0, raus18: 0 }); z.n++;
+            if (["1", "2", "3", "4"].includes(t.rang)) z.top4++;
+            if (t.rang === "9–16") z.raus18++;
+          }
+        }
+      }
+      sec.appendChild(el("div", { class: "ds-scroll" }, tbl));
+      if (L) {
+        sec.appendChild(el("div", { class: "an-txt", style: "margin-top:8px", html:
+          `<b>Saison K.-o.:</b> Blau gewann ${B} von ${L} Läufen (${Math.round(100 * B / L)} %), die besser Qualifizierten ${BG} von ${L} (${Math.round(100 * BG / L)} %).<br>` +
+          anRundenSort(rundeSum).map(([r, v]) => `${r}: Blau ${Math.round(100 * v.b / v.l)} %, Favorit ${Math.round(100 * v.bg / v.l)} % (${v.l})`).join(" · ") }));
+        const t2 = el("table", { class: "an-tbl", style: "margin-top:8px" }, el("tr", null, ...["Quali-Platz", "Athlet:innen", "Halbfinal erreicht", "In der 1/8 raus"].map(h => el("th", null, h))));
+        for (const e of ["1–4", "5–8", "9–12", "13–16"]) { const z = eimer[e]; if (!z) continue;
+          t2.appendChild(el("tr", null, el("td", null, e), el("td", null, String(z.n)), el("td", null, Math.round(100 * z.top4 / z.n) + " %"), el("td", null, Math.round(100 * z.raus18 / z.n) + " %"))); }
+        sec.appendChild(el("div", { class: "ds-scroll" }, t2));
+        // Schweizer:innen
+        const sui = {};
+        for (const a of rennen) { const f = a[g] && a[g].finalFertig && a[g].final; if (!f) continue; for (const t of f.quFi) if (t.nation === "SUI") (sui[t.name] = sui[t.name] || []).push(`${a.ort.split(" ")[0]} Q${t.seed}→${t.rang || "–"}`); }
+        if (Object.keys(sui).length) sec.appendChild(el("div", { class: "an-txt", style: "margin-top:8px", html: "<b>Schweiz (Quali-Platz → Schlussrang):</b><br>" +
+          Object.entries(sui).map(([n, l]) => `${esc(n)}: ${esc(l.join(", "))}`).join("<br>") }));
+      }
+      paper.appendChild(sec);
+    }
+    paper.appendChild(el("div", { class: "st-foot" }, "Kurs: negativ = Blau schneller. «gesichert» = Unterschied grösser als der 95 %-Bereich. Favorit = besser Qualifizierte:r im K.-o.-Lauf. Quelle: FIS-Livefeeds, öffentlich."));
+    doc.appendChild(paper);
+  };
+  page.appendChild(el("div", { class: "st-bar" }, el("h2", null, "Saisonanalyse"),
+    el("button", { onclick: async () => { await anLaden(); zeichne(); } }, "Aktualisieren"),
+    el("button", { onclick: () => window.print() }, "Als PDF"),
+    el("button", { onclick: () => { page.hidden = true; page.innerHTML = ""; } }, "Schliessen")));
+  page.appendChild(doc);
+  page.hidden = false;
+  if (!AN.daten) anLaden().then(zeichne); else zeichne();
+}
+
 const DATENSTAND_URL = "https://sba-live-abruf.netlify.app/.netlify/functions/datenstand";
 const DS_SOLL = { frauen: 5, maenner: 8 };   // wie in der Auswertung: Frauen Top 5, Männer Top 8
 const DS_G = { frauen: "Frauen", maenner: "Männer" };
